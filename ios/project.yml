@@ -19,6 +19,10 @@ targets:
       - path: AnotherSpace/Resources/sky
         type: folder
         buildPhase: resources
+      # 블랭키씨 그물 (저장소에 그대로 둠 — tex/·sky/ 는 빌드 때 지우고 새로 만들므로 거기 두면 안 됨)
+      - path: AnotherSpace/Resources/model
+        type: folder
+        buildPhase: resources
       # 엠비언트 소리 (빌드할 때 엠비언트의 목록과 R2 소리 파일을 받아 담음 → 앱 안 Sounds/)
       - path: AnotherSpace/Sounds
         type: folder

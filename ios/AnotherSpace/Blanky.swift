@@ -41,7 +41,7 @@ enum BK {
 
 // MARK: - 그물
 /// 블랭키씨 모양 (키 1 기준 — 엔티티 크기로 키를 맞춤).
-/// 몸·팔·다리·손·발이 하나로 이어진 매끈한 껍데기(Resources/tex/blanky_mesh.bin)를 씀 — 사용자가 준 정면 그림에서 줄마다 잰 윤곽으로
+/// 몸·팔·다리·손·발이 하나로 이어진 매끈한 껍데기(Resources/model/blanky_mesh.bin)를 씀 — 사용자가 준 정면 그림에서 줄마다 잰 윤곽으로
 /// 몸통(구멍 포함)·팔·다리를 부드럽게 녹여 붙인 모양을 앱 밖(tools 의 계산)에서 한 번 만들어 둔 것. 0.5.48 까지는 몸통과 팔다리를 따로 만들어
 /// 붙여 이음매(구분선)가 보였고 어깨 비탈 옆이 불룩했음.
 /// 껍데기 점마다 '어느 팔다리를 얼마나 따르는지'(무게)가 있어, 팔다리를 휘면 그 곡선을 따라 점이 옮겨 감 (마디 없이 둥글게 휨, 이음매 없음).
@@ -159,8 +159,9 @@ enum BlankyMesh {
         return (p, simd_float3x3(a.columns.0 + (b.columns.0 - a.columns.0) * t, a.columns.1 + (b.columns.1 - a.columns.1) * t, a.columns.2 + (b.columns.2 - a.columns.2) * t))
     }
 
+    /// 그물은 앱 안 model/ 에 (tex/ 는 빌드할 때 지우고 새로 만드는 폴더라 0.5.50에 넣었더니 지워져 블랭키씨가 안 나왔음)
     private static func load() -> Skin? {
-        guard let url = Bundle.main.url(forResource: "blanky_mesh", withExtension: "bin", subdirectory: "tex"),
+        guard let url = Bundle.main.url(forResource: "blanky_mesh", withExtension: "bin", subdirectory: "model"),
               let data = try? Foundation.Data(contentsOf: url), data.count > 20 else { return nil }
         return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Skin? in
             guard raw.count > 20, raw.load(fromByteOffset: 0, as: UInt32.self) == 0x314D_4B42 else { return nil }     // 'BKM1'
