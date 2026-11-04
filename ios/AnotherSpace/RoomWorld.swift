@@ -455,7 +455,19 @@ final class RoomWorld {
         let bc = Tex.with(look) { BlankyCrowd(env, seed: UInt64.random(in: 1...UInt64.max / 2)) }
         world.addChild(bc.root)
         blanky = bc
+        // 바다: 가까이 날다 모래사장에 내려앉는 검은머리갈매기 셋 (멀리 도는 무리는 Scenery 그대로)
+        if room.place == "sea" {
+            let genv = BeachGulls.Env(center: SIMD3<Float>(center.x, ground, center.z), ground: ground,
+                                      inner: simd_length(halfSize) + 2.5, outer: env.beachR - 0.4,
+                                      free: { [weak self] p, r in self?.blankyFree(p, r, wet: false) ?? false }, look: look)
+            let gs = Tex.with(look) { BeachGulls(genv, count: 3) }
+            world.addChild(gs.root)
+            gulls = gs
+        }
     }
+    private var gulls: BeachGulls?
+    /// 내 눈 자리 (저장 좌표) — 갈매기가 가까이 오면 날아오르게
+    var viewer: SIMD3<Float>?
     private var blankyLayout: Layout?
 
     /// 블랭키씨가 설 수 있는 바깥 자리: 어느 방(걸을 수 있는 곳)에서든 r 밖, 나무 줄기·바위·텐트·집·모닥불을 피하고, wet 가 아니면 물길도 피함
@@ -3612,6 +3624,11 @@ final class RoomWorld {
         guard active else { return }
         scenery?.tick(dt)
         blanky?.tick(dt)
+        if let gs = gulls {
+            gs.viewer = viewer
+            gs.others = blanky?.walkers ?? []
+            gs.tick(dt)
+        }
         tickSpeaker(dt)
         tickVillage(dt)
         tickCafe(dt)

@@ -1496,7 +1496,8 @@ final class ExploreSession {
         }
         // 움직임 계산은 지금 방과, 지금 방이 빌려 쓰는 하늘 세계의 대표 방만 (같은 테마 방 전체를 매 프레임 돌리지 않게)
         let hostNow = worlds[current]?.hostId ?? current
-        for (id, wld) in worlds { wld.tick(dt, active: id == current || id == hostNow) }
+        let vSaved = fit.map { $0.toSaved(head) }
+        for (id, wld) in worlds { wld.viewer = vSaved; wld.tick(dt, active: id == current || id == hostNow) }
         soundTick(dt)
         placeHud(dt)
         placeFurnPanel(dt)

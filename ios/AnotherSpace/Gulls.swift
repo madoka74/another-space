@@ -1,0 +1,258 @@
+import Foundation
+import UIKit
+import RealityKit
+import simd
+
+/// 바다: 가까이 오는 검은머리갈매기 몇 마리 (멀리 도는 무리는 Scenery.addBirds 그대로).
+/// 집 둘레 가까이(6~14m, 4~9m 높이)를 날다가, 바깥 쪽에서 낮게 내려와 가까운 모래사장(어느 방에서든 1.5m 넘게 밖)에 내려앉고,
+/// 서서 고개를 돌리거나 몇 걸음 걷다가 다시 날아오름. 내가(2.5m)·블랭키씨가(2m) 다가오면 바로 날아오름.
+/// 서 있는 모습은 사용자가 준 사진 기준: 흰 몸·가슴, 검은 두건 머리(흰 눈테), 붉은 부리·다리, 옅은 잿빛 접은 날개, 꼬리 너머로 검은 날개 끝.
+/// 좌표는 세계(저장 좌표). 몸 길이 38cm, 날개 편 폭 1m
+@MainActor
+final class BeachGulls {
+    let root = Entity()
+    struct Env {
+        let center: SIMD3<Float>
+        let ground: Float
+        let inner: Float                                     // 모래사장 안쪽 반지름 (집에서 이만큼은 떨어져 앉음)
+        let outer: Float                                     // 물가 반지름
+        let free: (SIMD3<Float>, Float) -> Bool
+        let look: LookMode
+    }
+    private enum State { case fly, approach, land, stand, takeoff }
+    private final class Gull {
+        let e = Entity()                                     // 몸 (머리 = -z)
+        let wingsUp = Entity()                               // 편 날개 둘 (날 때)
+        let wingL = Entity(), wingR = Entity()
+        let folded = Entity()                                // 접은 날개 (설 때)
+        let legs = Entity()
+        let head = Entity()
+        var state: State = .fly
+        var p = SIMD3<Float>(0, 0, 0)
+        var v = SIMD3<Float>(0, 0, 0)
+        var yaw: Float = 0, bank: Float = 0, pitch: Float = 0
+        var orbitA: Float = 0, orbitR: Float = 10, orbitH: Float = 6, orbitDir: Float = 1
+        var spot = SIMD3<Float>(0, 0, 0)                      // 내려앉을 자리
+        var entry = SIMD3<Float>(0, 0, 0)                     // 내려오기 시작할 자리 (바깥 쪽 위)
+        var timer: Float = 0
+        var flapPh: Float = 0
+        var flapAmp: Float = 0.6
+        var headYaw: Float = 0, headWant: Float = 0
+        var walkTo: SIMD3<Float>?
+        var phase: Float = 0
+    }
+    private var gulls: [Gull] = []
+    private let env: Env
+    private var t: Float = 0
+    var viewer: SIMD3<Float>?
+    var others: [SIMD3<Float>] = []                          // 블랭키씨 자리
+
+    init(_ env: Env, count: Int) {
+        self.env = env
+        let line = env.look == .line
+        func mat(_ c: SIMD3<Float>) -> RealityKit.Material { line ? (c.x < 0.3 ? Ink.line : Ink.paper(0)) : UnlitMaterial(color: Tex.color(c)) }
+        let white = mat([0.96, 0.96, 0.95]), grey = mat([0.76, 0.78, 0.8]), black = mat([0.07, 0.07, 0.08]), red = mat([0.62, 0.12, 0.1])
+        func ell(_ r: SIMD3<Float>, _ m: RealityKit.Material, at p: SIMD3<Float>, rot: simd_quatf = simd_quatf(angle: 0, axis: [0, 1, 0]), to parent: Entity) {
+            let e = ModelEntity(mesh: .generateSphere(radius: 1), materials: [m])
+            e.scale = r
+            e.position = p
+            e.orientation = rot
+            parent.addChild(e)
+        }
+        func wingMesh(tip: Bool) -> MeshResource? {
+            var g = Geo()
+            if tip {
+                g.quad(SIMD3<Float>(0.36, 0.0, -0.05), SIMD3<Float>(0.5, -0.01, -0.01), SIMD3<Float>(0.49, -0.01, 0.02), SIMD3<Float>(0.36, 0.0, 0.05), .zero, .zero, .zero, .zero)
+            } else {
+                g.quad(SIMD3<Float>(0.03, 0, -0.06), SIMD3<Float>(0.2, 0.01, -0.07), SIMD3<Float>(0.2, 0.01, 0.07), SIMD3<Float>(0.03, 0, 0.08), .zero, .zero, .zero, .zero)
+                g.quad(SIMD3<Float>(0.2, 0.01, -0.07), SIMD3<Float>(0.36, 0.0, -0.05), SIMD3<Float>(0.36, 0.0, 0.05), SIMD3<Float>(0.2, 0.01, 0.07), .zero, .zero, .zero, .zero)
+            }
+            return g.mesh(tip ? "gullWingTip" : "gullWingIn")
+        }
+        let wIn = wingMesh(tip: false), wTip = wingMesh(tip: true)
+        for i in 0..<count {
+            let gl = Gull()
+            // 몸: 흰 몸통(가슴이 둥글게), 꼬리 쪽으로 가늘게
+            ell([0.055, 0.058, 0.13], white, at: [0, 0, 0], to: gl.e)
+            ell([0.035, 0.03, 0.07], white, at: [0, 0.008, 0.11], to: gl.e)
+            // 머리: 검은 두건 + 흰 눈테 + 붉은 부리
+            gl.head.position = [0, 0.075, -0.105]
+            gl.e.addChild(gl.head)
+            ell([0.029, 0.028, 0.034], black, at: [0, 0, 0], to: gl.head)
+            ell([0.027, 0.03, 0.03], white, at: [0, -0.03, 0.022], to: gl.head)             // 목은 흰색 (두건 아래)
+            for s: Float in [1, -1] {
+                ell([0.004, 0.006, 0.006], white, at: [s * 0.026, 0.006, -0.012], to: gl.head)   // 눈 둘레 흰 테
+                ell([0.002, 0.003, 0.003], black, at: [s * 0.0295, 0.006, -0.012], to: gl.head)
+            }
+            let bill = ModelEntity(mesh: .generateCone(height: 0.036, radius: 0.006), materials: [red])
+            bill.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+            bill.position = [0, -0.006, -0.046]
+            gl.head.addChild(bill)
+            // 접은 날개: 옅은 잿빛이 등을 덮고 꼬리 너머로 검은 날개 끝
+            for s: Float in [1, -1] {
+                ell([0.03, 0.03, 0.14], grey, at: [s * 0.042, 0.025, 0.04], rot: simd_quatf(angle: s * 0.08, axis: [0, 1, 0]), to: gl.folded)
+                ell([0.013, 0.01, 0.08], black, at: [s * 0.018, 0.03, 0.2], rot: simd_quatf(angle: s * 0.05, axis: [0, 1, 0]) * simd_quatf(angle: -0.12, axis: [1, 0, 0]), to: gl.folded)
+            }
+            gl.e.addChild(gl.folded)
+            // 다리 (붉은 갈색) + 발
+            for s: Float in [1, -1] {
+                let leg = ModelEntity(mesh: .generateCylinder(height: 0.075, radius: 0.0045), materials: [red])
+                leg.position = [s * 0.018, -0.075, 0.0]
+                gl.legs.addChild(leg)
+                ell([0.013, 0.003, 0.02], red, at: [s * 0.018, -0.112, -0.008], to: gl.legs)
+            }
+            gl.e.addChild(gl.legs)
+            // 편 날개 (오른쪽 = +x, 왼쪽은 거울)
+            for (w, s) in [(gl.wingR, Float(1)), (gl.wingL, Float(-1))] {
+                if let m = wIn { w.addChild(ModelEntity(mesh: m, materials: [grey])) }
+                if let m = wTip { w.addChild(ModelEntity(mesh: m, materials: [black])) }
+                w.scale = [s, 1, 1]
+                w.position = [s * 0.02, 0.03, -0.01]
+                gl.wingsUp.addChild(w)
+            }
+            gl.e.addChild(gl.wingsUp)
+            if line { for case let m as ModelEntity in gl.e.children { Ink.hull(m, width: 0.004) } }
+            gl.orbitA = Float(i) / Float(max(1, count)) * 2 * .pi + Float.random(in: 0...1)
+            gl.orbitR = Float.random(in: 6...13) + env.inner * 0.5
+            gl.orbitH = Float.random(in: 4.5...8.5)
+            gl.orbitDir = Bool.random() ? 1 : -1
+            gl.phase = Float.random(in: 0...10)
+            gl.p = orbitPoint(gl)
+            gl.timer = Float.random(in: 6...20)
+            gl.e.position = gl.p
+            root.addChild(gl.e)
+            gulls.append(gl)
+        }
+    }
+
+    private func orbitPoint(_ g: Gull) -> SIMD3<Float> {
+        SIMD3<Float>(env.center.x + cos(g.orbitA) * g.orbitR, env.ground + g.orbitH + 0.8 * sin(g.orbitA * 2 + g.phase), env.center.z + sin(g.orbitA) * g.orbitR)
+    }
+
+    /// 내려앉을 모래사장 자리: 집 둘레 inner~outer, 어느 방에서든 1.5m 넘게 밖, 다른 갈매기와 1m 넘게
+    private func pickSpot(_ g: Gull) -> SIMD3<Float>? {
+        for _ in 0..<16 {
+            let a = Float.random(in: 0...(2 * .pi))
+            let r = Float.random(in: env.inner...max(env.inner + 0.5, env.outer))
+            let q = SIMD3<Float>(env.center.x + cos(a) * r, env.ground, env.center.z + sin(a) * r)
+            guard env.free(q, 1.5) else { continue }
+            if gulls.contains(where: { $0 !== g && $0.state != .fly && simd_distance($0.spot, q) < 1 }) { continue }
+            if let me = viewer, simd_distance(SIMD2<Float>(me.x, me.z), SIMD2<Float>(q.x, q.z)) < 3 { continue }
+            return q
+        }
+        return nil
+    }
+
+    func tick(_ dt: Float) {
+        guard dt > 0 else { return }
+        t += dt
+        for g in gulls { step(g, dt) }
+    }
+
+    private func steer(_ g: Gull, to target: SIMD3<Float>, speed: Float, turn: Float, _ dt: Float) {
+        let d = target - g.p
+        let want = simd_length(d) > 0.01 ? simd_normalize(d) * speed : .zero
+        g.v += (want - g.v) * min(1, dt * turn)
+        g.p += g.v * dt
+    }
+
+    private func step(_ g: Gull, _ dt: Float) {
+        g.timer -= dt
+        let flying = g.state != .stand
+        switch g.state {
+        case .fly:
+            g.orbitA += g.orbitDir * dt * 6.5 / max(4, g.orbitR)              // 6.5m/s로 돎
+            steer(g, to: orbitPoint(g), speed: 6.5, turn: 1.6, dt)
+            g.flapAmp = sin(t * 0.4 + g.phase) > 0.3 ? 0.05 : 0.6             // 가끔 미끄러지듯
+            if g.timer <= 0 {
+                if let s = pickSpot(g) {
+                    g.spot = s
+                    var out = s - env.center; out.y = 0
+                    out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD3<Float>(1, 0, 0)
+                    g.entry = s + out * 7 + SIMD3<Float>(0, 3.5, 0)             // 바깥(물 쪽) 위에서 집 쪽을 보며 내려옴 (방 앞을 지나지 않게)
+                    g.state = .approach
+                } else { g.timer = 5 }
+            }
+        case .approach:
+            steer(g, to: g.entry, speed: 6, turn: 1.4, dt)
+            g.flapAmp = 0.35
+            if simd_distance(g.p, g.entry) < 1.2 { g.state = .land }
+        case .land:
+            // 날갯짓을 크게 하며 속도를 줄이고 다리를 내림
+            let to = g.spot + SIMD3<Float>(0, 0.115, 0) - g.p
+            let dist = simd_length(to)
+            let sp = max(0.6, min(5, dist * 1.1))
+            steer(g, to: g.spot + SIMD3<Float>(0, 0.115, 0), speed: sp, turn: 2.2, dt)
+            g.flapAmp = dist < 2 ? 0.9 : 0.3
+            if dist < 0.08 {
+                g.p = g.spot + SIMD3<Float>(0, 0.115, 0)
+                g.v = .zero
+                g.state = .stand
+                g.timer = Float.random(in: 10...28)
+            }
+        case .stand:
+            // 서서 고개를 돌리고, 가끔 몇 걸음
+            if abs(g.headYaw - g.headWant) < 0.05 && Float.random(in: 0...1) < dt * 0.5 { g.headWant = Float.random(in: -0.9...0.9) }
+            g.headYaw += (g.headWant - g.headYaw) * min(1, dt * 5)
+            if g.walkTo == nil && Float.random(in: 0...1) < dt * 0.12 {
+                let a = Float.random(in: 0...(2 * .pi))
+                let q = g.p + SIMD3<Float>(cos(a), 0, sin(a)) * Float.random(in: 0.2...0.5)
+                if env.free(SIMD3<Float>(q.x, env.ground, q.z), 1.5) { g.walkTo = q }
+            }
+            if let w = g.walkTo {
+                let d = w - g.p
+                if simd_length(d) < 0.02 { g.walkTo = nil } else {
+                    let want = atan2(-d.x, -d.z)
+                    g.yaw += BK.adiff(want, g.yaw) * min(1, dt * 6)
+                    g.p += simd_normalize(d) * min(simd_length(d), 0.35 * dt)
+                    g.p.y = env.ground + 0.115 + 0.006 * abs(sin(t * 14))    // 걸음마다 살짝 오르내림
+                }
+            }
+            var scared = false
+            if let me = viewer, simd_distance(SIMD2<Float>(me.x, me.z), SIMD2<Float>(g.p.x, g.p.z)) < 2.5 { scared = true }
+            if others.contains(where: { simd_distance(SIMD2<Float>($0.x, $0.z), SIMD2<Float>(g.p.x, g.p.z)) < 2 }) { scared = true }
+            if g.timer <= 0 || scared {
+                g.state = .takeoff
+                var out = g.p - env.center; out.y = 0
+                out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD3<Float>(1, 0, 0)
+                g.entry = g.p + out * 6 + SIMD3<Float>(0, 4, 0)            // 바깥(물 쪽) 위로 날아오름
+                g.v = out * 0.5 + SIMD3<Float>(0, 1.2, 0)
+            }
+        case .takeoff:
+            steer(g, to: g.entry, speed: 5, turn: 1.8, dt)
+            g.flapAmp = 0.95
+            if simd_distance(g.p, g.entry) < 1 {
+                g.state = .fly
+                g.timer = Float.random(in: 12...35)
+                // 지금 자리에서 가장 가까운 둘레 각도로 이어 돎
+                g.orbitA = atan2(g.p.z - env.center.z, g.p.x - env.center.x)
+            }
+        }
+        // 몸 방향: 나는 쪽(머리 = -z), 돌 때 기울임
+        if flying, simd_length(SIMD2<Float>(g.v.x, g.v.z)) > 0.2 {
+            let want = atan2(-g.v.x, -g.v.z)
+            let dy = BK.adiff(want, g.yaw)
+            g.yaw += dy * min(1, dt * 4)
+            g.bank += (max(-0.6, min(0.6, -dy * 2)) - g.bank) * min(1, dt * 3)
+            let climb = atan2(g.v.y, max(0.3, simd_length(SIMD2<Float>(g.v.x, g.v.z))))
+            g.pitch += (climb * 0.6 - g.pitch) * min(1, dt * 3)
+        } else {
+            g.bank *= max(0, 1 - dt * 4)
+            g.pitch += (0.2 - g.pitch) * min(1, dt * 4)                        // 서면 가슴을 들고 꼬리를 내림 (사진처럼)
+        }
+        g.e.position = g.p
+        g.e.orientation = simd_quatf(angle: g.yaw, axis: [0, 1, 0]) * simd_quatf(angle: g.pitch, axis: [1, 0, 0]) * simd_quatf(angle: g.bank, axis: [0, 0, 1])
+        // 날개: 날 때 펴서 퍼덕임, 서면 접음. 다리는 내려앉을 때·서 있을 때만
+        g.wingsUp.isEnabled = flying
+        g.folded.isEnabled = !flying
+        g.legs.isEnabled = g.state == .stand || g.state == .land && simd_distance(g.p, g.spot) < 2.5
+        if flying {
+            g.flapPh += dt * (g.flapAmp > 0.1 ? 11 : 2)
+            let a = g.flapAmp * sin(g.flapPh) + 0.1
+            g.wingR.orientation = simd_quatf(angle: a, axis: [0, 0, 1])
+            g.wingL.orientation = simd_quatf(angle: -a, axis: [0, 0, 1])
+        }
+        g.head.orientation = simd_quatf(angle: flying ? 0 : g.headYaw, axis: [0, 1, 0]) * simd_quatf(angle: flying ? 0 : -g.pitch, axis: [1, 0, 0])
+        g.legs.orientation = simd_quatf(angle: -g.pitch, axis: [1, 0, 0])            // 다리는 곧게 아래로
+    }
+}

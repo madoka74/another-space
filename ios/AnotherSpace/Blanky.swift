@@ -786,6 +786,8 @@ final class BlankyCrowd {
         }
     }
     private var agents: [Agent] = []
+    /// 보이는 블랭키씨 자리 (갈매기가 가까이 오면 날아오르게)
+    var walkers: [SIMD3<Float>] { agents.filter { !$0.hidden }.map { $0.pos } }
     private var plumes: [SmokePlume] = []
     private let env: Env
     private var g: SeededRNG
