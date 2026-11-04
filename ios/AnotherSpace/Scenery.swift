@@ -113,7 +113,7 @@ final class Scenery {
             if sky { addBirds(2, R: R, floorY: floorY, color: [0.16, 0.12, 0.1], big: true, using: &g) }
             // (멀리 피어오르던 큰 물안개 입자는 뺌 — 크고 둥근 덩어리로 보이고 앞뒤가 깨져 보였음)
         case "sea":
-            if sky { addBirds(7, R: R, floorY: floorY, color: [0.95, 0.95, 0.95], using: &g) }
+            if sky { addBirds(7, R: R, floorY: floorY, color: [0.95, 0.95, 0.95], gull: true, using: &g) }
             if farOn { addBoats(R: R, floorY: floorY, night: night, using: &g) }
         case "village":
             if sky { addBirds(6, R: R, floorY: floorY, color: [0.12, 0.12, 0.12], using: &g) }
@@ -203,7 +203,8 @@ final class Scenery {
     }
 
     // MARK: 새
-    private func addBirds<G: RandomNumberGenerator>(_ n: Int, R: Float, floorY: Float, color: SIMD3<Float>, big: Bool = false, using g: inout G) {
+    /// gull: 바다 검은머리갈매기 — 흰 몸, 검은 머리(두건), 옅은 잿빛 날개 위·흰 앞 가장자리, 검은 날개 끝, 붉은 부리·다리
+    private func addBirds<G: RandomNumberGenerator>(_ n: Int, R: Float, floorY: Float, color: SIMD3<Float>, big: Bool = false, gull: Bool = false, using g: inout G) {
         let mat = solid(color)
         let wingMat = solid(color * (color.x > 0.8 ? 0.82 : 1))          // 갈매기: 날개 위는 옅은 회색
         let span: Float = big ? 1.8 : 0.6
@@ -223,7 +224,31 @@ final class Scenery {
             wing.quad(SIMD3<Float>(s2 * 0.45, 0.01 * span, -0.07 * span), SIMD3<Float>(s2, -0.005 * span, 0.0),
                       SIMD3<Float>(s2 * 0.98, -0.005 * span, 0.03 * span), SIMD3<Float>(s2 * 0.45, 0.01 * span, 0.09 * span), .zero, .zero, .zero, .zero)
         }
-        guard let wm = wing.mesh("wing") else { return }
+        guard var wm = wing.mesh("wing") else { return }
+        var tipM: MeshResource? = nil, headM: MeshResource? = nil, redM: MeshResource? = nil
+        if gull {
+            // 날개: 안쪽(몸~45%)·가운데(45~78%)는 잿빛, 끝(78%~)은 검게 — 끝은 따로 된 그물
+            var inner = Geo(), tip = Geo()
+            inner.quad(SIMD3<Float>(0.02 * span, 0, -0.08 * span), SIMD3<Float>(s2 * 0.45, 0.01 * span, -0.07 * span),
+                       SIMD3<Float>(s2 * 0.45, 0.01 * span, 0.09 * span), SIMD3<Float>(0.02 * span, 0, 0.11 * span), .zero, .zero, .zero, .zero)
+            inner.quad(SIMD3<Float>(s2 * 0.45, 0.01 * span, -0.07 * span), SIMD3<Float>(s2 * 0.78, 0.002 * span, -0.035 * span),
+                       SIMD3<Float>(s2 * 0.78, 0.002 * span, 0.05 * span), SIMD3<Float>(s2 * 0.45, 0.01 * span, 0.09 * span), .zero, .zero, .zero, .zero)
+            tip.quad(SIMD3<Float>(s2 * 0.78, 0.002 * span, -0.035 * span), SIMD3<Float>(s2, -0.005 * span, 0.0),
+                     SIMD3<Float>(s2 * 0.98, -0.005 * span, 0.03 * span), SIMD3<Float>(s2 * 0.78, 0.002 * span, 0.05 * span), .zero, .zero, .zero, .zero)
+            if let m = inner.mesh("gullWing") { wm = m }
+            tipM = tip.mesh("gullTip")
+            // 검은 두건(머리 둥글게) + 붉은 부리·다리
+            var hd = Geo()
+            hd.trunk(from: SIMD3<Float>(0, 0.012 * span, -0.12 * span), to: SIMD3<Float>(0, 0.02 * span, -0.17 * span), r0: 0.024 * span, r1: 0.02 * span, sides: 8, segs: 2)
+            hd.trunk(from: SIMD3<Float>(0, 0.02 * span, -0.17 * span), to: SIMD3<Float>(0, 0.018 * span, -0.185 * span), r0: 0.02 * span, r1: 0.009 * span, sides: 8, segs: 1)
+            headM = hd.mesh("gullHead")
+            var rd = Geo()
+            rd.trunk(from: SIMD3<Float>(0, 0.016 * span, -0.183 * span), to: SIMD3<Float>(0, 0.012 * span, -0.215 * span), r0: 0.006 * span, r1: 0.001, sides: 6, segs: 1)
+            for x: Float in [-0.012, 0.012] {
+                rd.trunk(from: SIMD3<Float>(x * span, -0.02 * span, 0.1 * span), to: SIMD3<Float>(x * span, -0.018 * span, 0.17 * span), r0: 0.004 * span, r1: 0.003 * span, sides: 5, segs: 1)
+            }
+            redM = rd.mesh("gullRed")
+        }
         // 몸: 꼬리에서 가슴으로 굵어졌다 머리·부리로 가늘어지는 둥근 몸 + 부채꼴 꼬리깃
         var bodyG = Geo()
         bodyG.trunk(from: SIMD3<Float>(0, 0, 0.16 * span), to: SIMD3<Float>(0, 0.005 * span, -0.05 * span), r0: 0.018 * span, r1: 0.042 * span, sides: 8, segs: 2)
@@ -255,9 +280,12 @@ final class Scenery {
             f.root.orientation = f.dir > 0 ? simd_quatf(angle: .pi, axis: [0, 1, 0]) : simd_quatf(angle: 0, axis: [0, 1, 0])
             f.spin.addChild(f.root)
             f.root.addChild(ModelEntity(mesh: body, materials: [mat]))
+            if let h = headM { f.root.addChild(ModelEntity(mesh: h, materials: [solid([0.08, 0.07, 0.07])])) }
+            if let r = redM { f.root.addChild(ModelEntity(mesh: r, materials: [solid([0.62, 0.1, 0.1])])) }
             for s: Float in [1, -1] {
-                let w = ModelEntity(mesh: wm, materials: [wingMat])
+                let w = ModelEntity(mesh: wm, materials: [gull ? solid([0.8, 0.82, 0.85]) : wingMat])
                 w.scale = SIMD3<Float>(s, 1, 1)
+                if let tm = tipM { w.addChild(ModelEntity(mesh: tm, materials: [solid([0.07, 0.07, 0.08])])) }    // 날개 끝은 날개와 같이 퍼덕임
                 f.root.addChild(w)
                 f.wings.append(w)
             }

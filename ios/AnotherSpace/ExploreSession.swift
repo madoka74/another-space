@@ -899,10 +899,13 @@ final class ExploreSession {
     private func syncBars() {
         for (name, bar) in bars {
             guard let card = panel(name) else { continue }
-            let on = card.isEnabled
+            // 닫히는 중(내용을 비운 채 흐려지는 동안)엔 막대를 끔: 해설을 닫으면 창 내용이 먼저 비어 크기가 0이 되고, 막대가 창 가운데로
+            // 옮겨져 잠깐 보였다 사라졌음. 창 크기가 거의 없을 때도 끔
+            let b = card.visualBounds(relativeTo: card)
+            let closing = (name == "docent" && docent == nil) || (name == "stars" && starPick == nil)
+            let on = card.isEnabled && !closing && b.extents.x > 0.05 && b.extents.y > 0.05
             if bar.isEnabled != on { bar.isEnabled = on }
             guard on else { continue }
-            let b = card.visualBounds(relativeTo: card)
             bar.position = card.convert(position: SIMD3<Float>(b.center.x, b.min.y - 0.035, 0), to: root)
             bar.orientation = card.orientation
             bar.scale = SIMD3<Float>(repeating: max(0.5, card.scale.x))
@@ -921,35 +924,12 @@ final class ExploreSession {
         else if e.name == "bowlmallet", let b = bowl {
             let dt = max(0.001, min(0.1, t - malletT))
             malletT = t
-            if let (gp, ax) = malletGrip(near: p) { b.hold(grip: f.toSaved(gp), axis: f.dirToSaved(ax), dt: dt) }
-            else {
-                var d = p - head; d.y -= 0.12                                    // 손을 못 찾으면 눈에서 손 쪽으로
-                b.hold(grip: sp, axis: f.dirToSaved(simd_length(d) > 0.01 ? simd_normalize(d) : SIMD3<Float>(0, 0, -1)), dt: dt)
-            }
+            var rt = simd_cross(fwd, SIMD3<Float>(0, 1, 0))
+            rt.y = 0
+            rt = simd_length(rt) > 0.01 ? simd_normalize(rt) : SIMD3<Float>(1, 0, 0)
+            let side: Float = pinchClosed[0] && !pinchClosed[1] ? -1 : 1          // 집은 손 (왼손만 집고 있으면 왼손)
+            b.hold(grip: sp, eye: f.toSaved(head), right: f.dirToSaved(rt), side: side, dt: dt)
         }
-    }
-
-    /// 말렛을 쥔 손 (잡은 자리에 가까운 손): 쥔 자리(손바닥 가운데)와 말렛이 뻗는 쪽 — 망치·채를 쥐듯 엄지 쪽(검지 마디 ← 새끼 마디)으로,
-    /// 손등 마디 쪽(손목 → 가운뎃손가락 마디)으로 조금 기울여. 손목을 꺾어 치면 그대로 말렛 머리가 휨
-    private func malletGrip(near wp: SIMD3<Float>) -> (SIMD3<Float>, SIMD3<Float>)? {
-        guard let hp = hands, hp.state == .running else { return nil }
-        var best: (Float, SIMD3<Float>, SIMD3<Float>)? = nil
-        for a in [hp.latestAnchors.leftHand, hp.latestAnchors.rightHand] {
-            guard let a, a.isTracked, let sk = a.handSkeleton else { continue }
-            func jp(_ n: HandSkeleton.JointName) -> SIMD3<Float>? {
-                let j = sk.joint(n)
-                guard j.isTracked else { return nil }
-                return simd_make_float3((a.originFromAnchorTransform * j.anchorFromJointTransform).columns.3)
-            }
-            guard let w = jp(.wrist), let m = jp(.middleFingerKnuckle), let i = jp(.indexFingerKnuckle), let l = jp(.littleFingerKnuckle) else { continue }
-            let palm = (m + i + l) / 3 * 0.7 + w * 0.3
-            let dd = simd_distance(palm, wp)
-            guard dd < 0.25, best == nil || dd < best!.0 else { continue }
-            let across = simd_length(i - l) > 1e-3 ? simd_normalize(i - l) : SIMD3<Float>(1, 0, 0)
-            let fwdH = simd_length(m - w) > 1e-3 ? simd_normalize(m - w) : SIMD3<Float>(0, 0, -1)
-            best = (dd, palm, simd_normalize(across * 0.8 + fwdH * 0.6))
-        }
-        return best.map { ($0.1, $0.2) }
     }
 
     func dropToy(_ e: Entity) {
@@ -1799,7 +1779,7 @@ final class ExploreSession {
         let fl = L.flat(pick.0)
         let top = SIMD3<Float>(fl.x, L.floorY + pick.1, fl.y)
         let me = f.toSaved(head)
-        let b = Tex.with(rm.lookMode) { SingingBowl(top: top, toMe: me - top, floorY: L.floorY, look: rm.lookMode, roomId: current) }
+        let b = Tex.with(rm.lookMode) { SingingBowl(top: top, toMe: me - top, ground: { [weak v] p in L.floorY + (v?.heightAt(L.plane(p.x, p.z)) ?? 0) }, look: rm.lookMode, roomId: current) }
         spaceRoot.addChild(b.root)
         if furnHidden { b.root.isEnabled = false; furnHiddenList.append(b.root) }
         bowl = b
