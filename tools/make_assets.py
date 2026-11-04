@@ -299,8 +299,18 @@ def _ph_sky(t, c):
     if not os.path.exists(path):
         return None
     im = Image.open(path).convert('RGB')
-    im = im.crop((0, 0, im.width, im.height // 2)).resize((SW, SH), Image.LANCZOS)
-    return np.asarray(im).astype(np.float32)
+    im = im.crop((0, 0, im.width, im.height // 2))
+    # 한 바퀴 이어 붙인 채로 줄임: 그냥 줄이면 그림 왼쪽·오른쪽 끝을 따로 다듬어(끝 바깥을 끝 값으로 채움) 하늘 구의 이음(방위 0°)에
+    # 세로 줄이 보였음(0.5.51 바다 오전). 반대쪽 끝을 양옆에 덧대어 줄인 뒤 가운데만 잘라 씀
+    a = np.asarray(im)
+    w = a.shape[1]
+    pad = max(8, w // 64)
+    big = Image.fromarray(np.concatenate([a[:, -pad:], a, a[:, :pad]], axis=1))
+    k = SW / w
+    bw = int(round((w + 2 * pad) * k))
+    big = big.resize((bw, SH), Image.LANCZOS)
+    x0 = int(round(pad * k))
+    return np.asarray(big).astype(np.float32)[:, x0:x0 + SW]
 
 
 def _lum(a):
@@ -309,8 +319,10 @@ def _lum(a):
 
 def _night_from(a, target=11.0):
     """밤하늘 사진: 별 점은 지우고(앱이 또렷한 별을 따로 띄움) 어둡고 푸르게"""
-    im = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(7))
-    b = np.asarray(im).astype(np.float32)
+    u8 = np.clip(a, 0, 255).astype(np.uint8)
+    wrap = np.concatenate([u8[:, -8:], u8, u8[:, :8]], axis=1)            # 이음에 줄이 생기지 않게 한 바퀴 이어서 거름
+    im = Image.fromarray(wrap).filter(ImageFilter.MedianFilter(7))
+    b = np.asarray(im).astype(np.float32)[:, 8:-8]
     up = b[: int(SH * 0.85)]
     k = target / max(1.0, float(_lum(up).mean()))
     return np.clip(b * k * np.array([0.92, 0.98, 1.12]), 0, 255)
@@ -2056,6 +2068,30 @@ def misc_sounds(r):
             _place(buf, _bell(r.uniform(2400, 3400), 0.5, 14, partials=((1, 1), (2.32, 0.5), (4.1, 0.25))), k * r.uniform(0.08, 0.2))
         save_wav(f'cup_clink{i}', buf, -24)
     blanky_steps(r)
+    singing_bowl(r)
+
+
+def singing_bowl(r):
+    """숲 싱잉볼: 말렛으로 친 소리 (세게·살짝 두 가지). 놋쇠 그릇의 겹친 맴돌이 음 — 기본음과 비조화 배음(2.76·5.40·8.93배)마다
+    아주 조금 어긋난 두 음이 함께 울려 천천히 '웅~웅' 맥놀이, 높은 배음일수록 빨리 사라지고 기본음은 15초 넘게 은은히 남음"""
+    f0 = 196.0                                   # G3 근처 (숲 기본 소리와 어울리는 낮고 따뜻한 음)
+    parts = [(1.0, 1.0, 0.06, 0.9), (2.76, 0.55, 0.11, 1.3), (5.40, 0.25, 0.22, 1.9), (8.93, 0.10, 0.5, 2.6)]
+    for name, hard in [('bowl_strike', 1.0), ('bowl_soft', 0.45)]:
+        dur = 18.0
+        t = _t(dur)
+        x = np.zeros_like(t)
+        for ratio, amp, dec, beat in parts:
+            f = f0 * ratio
+            a = amp * (hard if ratio > 2 else 1.0) ** (1.5 if ratio > 5 else 1)
+            env = np.exp(-t * dec * (1.0 + 0.6 * (ratio > 2)))
+            x += a * env * (np.sin(2 * np.pi * f * t) + 0.8 * np.sin(2 * np.pi * (f + beat) * t + 0.7))
+        # 치는 순간의 짧고 부드러운 '통' (말렛 머리가 천이라 딱딱하지 않게)
+        n = r.standard_normal(len(t))
+        x += _lowpass(n, 900 + 1500 * hard) * np.exp(-t * 60) * 0.25 * hard
+        # 처음 6ms 살짝 열어 딸깍 없이
+        k = int(SR * 0.006)
+        x[:k] *= np.linspace(0, 1, k)
+        save_wav(name, x, -9 if hard > 0.9 else -15)
 
 
 def blanky_steps(r):
@@ -2067,7 +2103,7 @@ def blanky_steps(r):
         thump = _lowpass(n, r.uniform(380, 520)) * np.exp(-t * r.uniform(38, 50))
         body = np.sin(2 * np.pi * r.uniform(70, 95) * t) * np.exp(-t * 45) * 0.6
         scuff = _lowpass(n - _lowpass(n, 700), 2200) * np.interp(t, [0, 0.02, 0.09, dur], [0, 0.08, 0.03, 0])
-        save_wav(f'blanky_step{i}', thump + body + scuff, -27)
+        save_wav(f'blanky_step{i}', thump + body + scuff, -16)   # 0.5.52: -27은 너무 작아 기본 소리에 묻혀 안 들렸음
 
 
 def scan_grid():

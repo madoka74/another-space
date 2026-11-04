@@ -377,7 +377,12 @@ final class VoxelWorld {
             var room = L.at(x: c.x, z: c.y).room
             if room == 0 { room = L.roomNear(x: c.x, z: c.y, radius: 0.8) }
             if room == 0 { room = fallbackRoom }
-            for k in Self.cells(b.cx - b.w / 2, b.cz - b.d / 2, b.cx + b.w / 2, b.cz + b.d / 2) { nh[k] = h; nr[k] = room }
+            // 겹친 상자는 더 높은 윗면을 따름 — 예전엔 나중 상자가 덮어써서, 받침 상자를 나중에 고치면 그 위에 올려 둔 상자가
+            // 겹친 칸에서 사라지고 받침보다 삐져나온 끝만 높게 남았음(투명 미리보기와 다르게 '왼쪽 끝에' 놓인 것처럼 보임)
+            for k in Self.cells(b.cx - b.w / 2, b.cz - b.d / 2, b.cx + b.w / 2, b.cz + b.d / 2) {
+                if let o = nh[k], o >= h { continue }
+                nh[k] = h; nr[k] = room
+            }
         }
         var diff = Set<Int64>()
         for (k, h) in nh where editH[k] != h { diff.insert(k) }
@@ -413,9 +418,10 @@ final class VoxelWorld {
             lo = SIMD2<Int>(min(lo.x, cu), min(lo.y, cv)); hi = SIMD2<Int>(max(hi.x, cu), max(hi.y, cv))
             for du in -1...1 { for dv in -1...1 where du != 0 || dv != 0 {
                 let k = Vox.chunkKey(cu + du, cv + dv)
-                // 탭한 곳과 같은 평평한 면(높이 차 10cm 안)만, 탭한 곳에서 1.2m 안까지 — 이어진 가구 전체가 한 상자가 되지 않게
+                // 탭한 곳과 같은 평평한 면(높이 차 10cm 안)만, 탭한 곳에서 60cm 안까지 — 이어진 가구 전체가 한 상자가 되지 않게
+                // (0.5.51까지 1.2m: 같은 높이로 이어진 주방 가구·책장은 거의 통째로 잡혔음)
                 let nh = pieceH(cu + du, cv + dv)
-                guard !seen.contains(k), nh > 0, abs(nh - h0) <= 1, abs(cu + du - s0.0) <= 12, abs(cv + dv - s0.1) <= 12 else { continue }
+                guard !seen.contains(k), nh > 0, abs(nh - h0) <= 1, abs(cu + du - s0.0) <= 6, abs(cv + dv - s0.1) <= 6 else { continue }
                 seen.insert(k)
                 q.append((cu + du, cv + dv))
             } }

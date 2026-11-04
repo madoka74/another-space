@@ -316,6 +316,8 @@ enum BlankyMesh {
             p.sampler = Tex.clamp
             m.color = .init(tint: tc, texture: p)
         }
+        // 양면: 팔을 앞으로 내밀면 겨드랑이 접히는 곳의 작은 삼각형들이 뒤집혀(뒷면) 안 그려져 그 틈으로 뒤가 하얗게 비쳤음
+        m.faceCulling = .none
         return m
     }
 }
@@ -685,23 +687,28 @@ final class BlankyFigure {
         return p
     }
 
-    /// 서 있기: 무게를 이쪽저쪽으로 옮기며 느리게 기우뚱, 팔은 늘어져 흔들, 몸을 천천히 돌려 두리번
+    /// 서 있기: 숨 쉬듯 몸이 오르내리고, 무게를 이쪽저쪽으로 옮기며 기우뚱, 팔은 늘어져 흔들, 가끔 두리번·발 고쳐 딛기.
+    /// 0.5.51까지는 움직임이 아주 느리고(두리번 한 번에 48초) 작아 가구처럼 우두커니 서 있는 것으로 보였음
     static func idle(t: Float) -> Pose {
         var p = Pose()
-        let w = sin(t * 0.55)
-        p.sway = SIMD2<Float>(0.012 * w, 0)
-        p.pelvisRoll = 0.03 * w
-        p.leg[0] = SIMD3<Float>(0.02, 0.0, 0.04 + 0.1 * max(0, -w))
-        p.leg[1] = SIMD3<Float>(0.02, 0.0, 0.04 + 0.1 * max(0, w))
-        p.lift = -0.004 - 0.006 * abs(w)
-        p.side = -0.05 * w + 0.03 * sin(t * 0.19)
-        p.lean = 0.03 + 0.02 * sin(t * 0.21)
+        let br = sin(t * 1.5)                                                   // 숨 (4초쯤)
+        let w = sin(t * 0.7) + 0.35 * sin(t * 1.9 + 0.5)                        // 무게 옮김 (9초쯤 + 잔떨림)
+        let fid = BK.bump(t.truncatingRemainder(dividingBy: 13), 4, 4.6, 5.4, 6)   // 13초마다 한쪽 발을 살짝 들어 고쳐 딛음
+        let look = BK.bump(t.truncatingRemainder(dividingBy: 17), 8, 9, 11.5, 12.5)   // 17초마다 한쪽을 돌아봄
+        p.sway = SIMD2<Float>(0.018 * w, 0.004 * br)
+        p.pelvisRoll = 0.04 * w
+        p.pelvisYaw = 0.06 * sin(t * 0.41)
+        p.leg[0] = SIMD3<Float>(0.02 + 0.12 * fid, 0.0, 0.04 + 0.12 * max(0, -w) + 0.35 * fid)
+        p.leg[1] = SIMD3<Float>(0.02, 0.0, 0.04 + 0.12 * max(0, w))
+        p.lift = -0.004 - 0.007 * abs(w) + 0.004 * br
+        p.side = -0.06 * w + 0.03 * sin(t * 0.29)
+        p.lean = 0.03 + 0.025 * sin(t * 0.33) + 0.012 * br
         // 팔은 편하게 펴서 늘어뜨림 (굽힘은 아주 조금 흔들릴 만큼만 — 서 있는데 팔꿈치를 굽히고 있으면 어색함)
-        p.arm[0] = SIMD3<Float>(0.04 * sin(t * 0.6 + 1), 0.02 + 0.02 * sin(t * 0.4), 0.03 + 0.025 * sin(t * 0.5))
-        p.arm[1] = SIMD3<Float>(0.04 * sin(t * 0.6 + 2.2), 0.02 + 0.02 * sin(t * 0.4 + 1), 0.03 + 0.025 * sin(t * 0.5 + 1))
-        p.headYaw = 0.45 * sin(t * 0.13)
-        p.headPitch = 0.05 * sin(t * 0.17)
-        p.headRoll = 0.13 * sin(t * 0.11)
+        p.arm[0] = SIMD3<Float>(0.07 * sin(t * 0.8 + 1), 0.03 + 0.03 * sin(t * 0.55), 0.03 + 0.04 * (0.5 + 0.5 * sin(t * 0.7)))
+        p.arm[1] = SIMD3<Float>(0.07 * sin(t * 0.8 + 2.4), 0.03 + 0.03 * sin(t * 0.55 + 1), 0.03 + 0.04 * (0.5 + 0.5 * sin(t * 0.7 + 1)))
+        p.headYaw = 0.3 * sin(t * 0.27) + 0.12 * sin(t * 0.71 + 1) + 0.5 * look * (sin(t * 0.05) > 0 ? 1 : -1)
+        p.headPitch = 0.06 * sin(t * 0.37) - 0.01 * br
+        p.headRoll = 0.12 * sin(t * 0.23)
         return p
     }
 
@@ -709,7 +716,16 @@ final class BlankyFigure {
     static func sit(seat: Float, foot: Float, t: Float) -> Pose {
         var p = Pose()
         p.lift = seat - BlankyMesh.hipY
-        let (a, b) = legIK(h: seat, z: foot)
+        // 의자·통나무처럼 앉는 면이 있으면: 허벅지는 앉는 면 위에 눕히고(엉덩이에서 앞 모서리까지 면 위), 모서리 너머에서 무릎을 굽혀
+        // 정강이를 늘어뜨림. 낮은 자리면 발이 바닥에 닿게 무릎을 들어 올림. 예전엔 발 자리만 맞춰 다리를 비스듬히 뻗어,
+        // 높은 자리에서 허벅지가 가구 속으로 파묻혔음. 바닥에 앉을 때(seat 0.15 밑)만 발 자리로 풂
+        var (a, b) = legIK(h: seat, z: foot)
+        if seat > 0.15 {
+            let L1 = BlankyMesh.thigh, L2 = BlankyMesh.shin + 0.02
+            let up = asin(min(1, max(0, (L2 - seat) / L1)))            // 무릎을 드는 만큼 (발이 바닥에 닿게)
+            a = .pi / 2 + up
+            b = a - (seat > L2 ? 0.12 : 0)                               // 정강이: 바닥에 닿으면 곧게 아래로, 떠 있으면 살짝 앞으로
+        }
         p.leg[0] = SIMD3<Float>(a, 0.07, b)
         p.leg[1] = SIMD3<Float>(a + 0.03 * sin(t * 0.2), 0.07, b)
         p.lean = 0.1 + 0.03 * sin(t * 0.23)
@@ -838,13 +854,13 @@ final class BlankyCrowd {
         }
     }
 
-    /// 캠핑장: 모닥불 앞 통나무에 앉아 손을 쬠 (방에서 보면 불 너머에서 이쪽을 봄)
+    /// 캠핑장: 모닥불 둘레 아무 쪽 통나무에 앉아 불을 향해 손을 쬠 (불 너머·옆·등진 쪽 — 탐험마다 다름)
     private func addFireSitter() {
         guard let f = env.fire else { return }
-        var out = f - env.center
-        out.y = 0
-        let d0 = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD3<Float>(1, 0, 0)
-        for a: Float in [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9] {
+        let d0 = SIMD3<Float>(1, 0, 0)
+        var angs = (0..<12).map { Float($0) / 12 * 2 * .pi + Float.random(in: -0.2...0.2, using: &g) }
+        angs.shuffle(using: &g)
+        for a in angs {
             let d = BK.ry(a).act(d0)
             let p = SIMD3<Float>(f.x, env.ground, f.z) + d * 1.05
             guard env.free(p, 1.0) else { continue }
@@ -889,8 +905,29 @@ final class BlankyCrowd {
             if j > i, best.map({ j - i > $0.1 - $0.0 }) ?? true { best = (i, j) }
             i = j + 1
         }
-        guard let bst = best else { return }
-        let i0 = bst.0, i1 = bst.1
+        guard best != nil else { return }
+        // 물길 토막 중 아무 데나 (폭포 아래만이 아니라 물가 가운데 등) — 3m 넘게 걸을 수 있는 토막 모두에서 고르고 그 안에서 시작점도 고름
+        var segs: [(Int, Int)] = []
+        var k = 0
+        while k < pts.count {
+            guard env.freeWet(pts[k], 4) else { k += 1; continue }
+            var j = k
+            while j + 1 < pts.count && env.freeWet(pts[j + 1], 4) { j += 1 }
+            var l: Float = 0
+            for q in k..<j { l += simd_distance(pts[q], pts[q + 1]) }
+            if l > 3 { segs.append((k, j)) }
+            k = j + 1
+        }
+        guard let pick = segs.randomElement(using: &g) else { return }
+        var i0 = pick.0
+        let i1 = pick.1
+        var tail: Float = 0
+        for q in i0..<i1 { tail += simd_distance(pts[q], pts[q + 1]) }
+        // 시작점: 남은 길이가 3m 넘게 남는 데까지 아무 데서나
+        var starts: [Int] = []
+        var rem = tail
+        for q in i0..<i1 { if rem > 3.2 { starts.append(q) }; rem -= simd_distance(pts[q], pts[q + 1]) }
+        if let st = starts.randomElement(using: &g) { i0 = st }
         // 10m 남짓 토막만
         var len: Float = 0
         var e = i0
@@ -1241,6 +1278,8 @@ final class BlankyIndoor {
     private var phase: Float = 0
     private var blend: Float = 0
     private var seat: (p: SIMD2<Float>, dir: SIMD2<Float>, h: Float)?
+    var seatSpot: SIMD2<Float>? { seat?.p }
+    private var stuckW: SIMD2<Float>?, stuckBest: Float = 0, stuckT: Float = 0
     private var cup: Entity?
     private var book: Entity?
     private var reading = false
@@ -1250,6 +1289,7 @@ final class BlankyIndoor {
     private var headYaw: Float = 0
     private var stopT: Float = 0
     private(set) var placed = false
+    private var wantSit: Bool?
 
     /// area: 방 넓이(m²), ceil: 천장 높이(m)
     init(roomId: Int, place: String, look: LookMode, tint: SIMD3<Float>, floorY: Float, ceil: Float, area: Float, seed: UInt64) {
@@ -1287,7 +1327,9 @@ final class BlankyIndoor {
         let me = SIMD2<Float>(c.head.x, c.head.z)
         if !placed {
             // 내 시야 밖에서 나타남 (눈앞에서 갑자기 생기지 않게)
-            if place == "cafe", !seats.isEmpty {
+            // 카페: 셋 중 둘은 빈자리에 앉고, 하나는 커피를 들고 서성임 (늘 같은 모습이 되지 않게)
+            if wantSit == nil { wantSit = Int.random(in: 0..<3, using: &g) != 0 }
+            if place == "cafe", !seats.isEmpty, wantSit == true {
                 let ok = seats.filter { !HomeCat.inView($0.0, c) && simd_distance($0.0, me) > 1.0 }
                 guard let s = ok.randomElement(using: &g) else { return }
                 seat = (s.0, s.1, s.2)
@@ -1333,6 +1375,9 @@ final class BlankyIndoor {
             if let tg = target, let w = path.first {
                 let v = w - pos
                 let d = simd_length(v)
+                // 경유점에 2.5초 넘게 가까워지지 못하면(옆으로 비켜 디디며 맴돎) 막힌 것으로 침
+                if w != stuckW { stuckW = w; stuckBest = d; stuckT = 0 }
+                if d < stuckBest - 0.02 { stuckBest = d; stuckT = 0 } else { stuckT += dt }
                 if d < 0.03 {
                     pos = w
                     path.removeFirst()
@@ -1348,14 +1393,24 @@ final class BlankyIndoor {
                         startTurn = false
                         let sp: Float = 0.36 * max(0.35, cos(min(abs(diff), 1.2)))
                         let stepLen = min(d, sp * dt)
-                        let np = pos + dir * stepLen
-                        if c.pass(np) || !c.pass(pos) {
+                        var np = pos + dir * stepLen
+                        // 길(칸 가운데를 이은 선)이 가구 모서리를 살짝 스치면 그 한 걸음만 막힘 → 서서 길을 다시 찾지 않고
+                        // 옆으로 조금(20~60°) 비켜 디딤. 0.5.51까지는 바로 멈추고 다시 찾다 포기해 구석에서 우왕좌왕했음
+                        if !c.pass(np) && c.pass(pos) {
+                            for k: Float in [0.35, -0.35, 0.7, -0.7, 1.05, -1.05] {
+                                let cs = cos(k), sn = sin(k)
+                                let d2 = SIMD2<Float>(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs)
+                                if c.pass(pos + d2 * stepLen) { np = pos + d2 * stepLen; break }
+                            }
+                        }
+                        if (c.pass(np) || !c.pass(pos)) && stuckT < 2.5 {
                             pos = np
                             phase += 2 * .pi * stepLen / (0.62 * H)
                             footstep(dMe)
                         } else if replans < 2, let pth = HomeCat.plan(from: pos, to: tg, reach: 0.12, c), !pth.isEmpty {
                             replans += 1                                    // 그새 가구가 보여 길이 막힘 → 한 번 다시 찾음
                             path = pth
+                            stuckW = nil
                         } else {
                             target = nil
                             path = []
@@ -1470,7 +1525,7 @@ final class BlankyIndoor {
         stepN = n
         guard dMe < 3.5 else { return }
         _ = Sfx.play("blanky_step\(Int.random(in: 1...4, using: &g))", in: root, at: SIMD3<Float>(pos.x, floorY + 0.02, pos.y),
-                     gain: Double(-4 - 2 * dMe), life: 1)
+                     gain: Double(-3 - 1.5 * dMe), life: 1)
     }
 
     /// q 까지 길이 있으면 떠남 (없으면 다른 곳을 고르게 false). 길이 내 곁 1m 안을 지나가도 고르지 않음

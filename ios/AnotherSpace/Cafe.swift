@@ -85,6 +85,10 @@ final class CafeTables {
     let root = Entity()
     private var used = Set<Int64>()                 // 차림이 놓인 윗면의 칸 (다시 고르지 않게)
     private var sets = 0
+    /// 윗면에 놓은 물건 자리(저장 좌표 xz)와 반지름 — 블랭키씨가 그 위에 앉지 않게 (0.5.51 접시 위에 앉음)
+    private(set) var taken: [(SIMD2<Float>, Float)] = []
+    /// 블랭키씨가 앉아 있는 자리(저장 좌표 xz) — 그 윗면엔 차림을 놓지 않음
+    var avoid: [SIMD2<Float>] = []
     private var flames: [(Entity, Float)] = []
     private var scanT: Float = 0.8
     private var t: Float = 0
@@ -218,6 +222,9 @@ final class CafeTables {
             }
         }
         guard !items.isEmpty else { return }
+        // 블랭키씨가 앉은 자리 곁(45cm)이면 이 윗면엔 놓지 않음
+        if items.contains(where: { it in avoid.contains { simd_distance($0, L.flat(it.0)) < 0.45 } }) { return }
+        for (p, r) in placed { taken.append((L.flat(p), r)) }
         let glaze = Self.glazes[Int(g.next() % UInt64(Self.glazes.count))]
         for (i, it) in items.enumerated() {
             let w2 = L.flat(it.0)

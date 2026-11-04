@@ -413,7 +413,9 @@ final class RoomWorld {
         if dc.stringLights { addStringLights(segs, L, ceilY: ceilY) }
         if !shared { addClouds(ceilY: ceilY) }       // 선 그림이면 구름 윤곽선 그림(cloud_n_ln)으로
         addWeather(rects, L, rec: rec, floorY: floorY, ceilY: ceilY, sky: !shared)
-        if lineMode { addOutlines(segs, L, floorY: floorY, ceilY: ceilY) }
+        // 방 모서리 선은 벽이 보이는 실내 장소만: 바깥 장소(숲·계곡 등)는 컬러에선 벽 자리가 모두 그 세계로 트여 보이는데,
+        // 선 그림에선 바닥·천장 줄과 벽 모서리 세로선이 그대로 그려져 컬러에 없는 벽이 있는 것처럼 보였음
+        if lineMode && !outdoor { addOutlines(segs, L, floorY: floorY, ceilY: ceilY) }
         let sc = Scenery(room: room, look: look, tint: tint, center: center, halfSize: halfSize, angle: angle,
                          floorY: floorY, ceilY: ceilY, segs: segs, layout: L, sortGroup: sortGroup, blocked: blocked, tall: tallCells,
                          far: !shared, roomCenter: roomCenter, roomHalf: roomHalf)
@@ -449,7 +451,8 @@ final class RoomWorld {
                 env.street.append((m - along * (hA + 6), m + along * (hA + 6), n))
             }
         }
-        let bc = Tex.with(look) { BlankyCrowd(env, seed: UInt64(room.id * 6151 + room.place.count * 97 + 29)) }
+        // 탐험마다 자리·방향이 달라지게 (예전엔 방 번호로 정해져 늘 같은 자리)
+        let bc = Tex.with(look) { BlankyCrowd(env, seed: UInt64.random(in: 1...UInt64.max / 2)) }
         world.addChild(bc.root)
         blanky = bc
     }
@@ -1597,6 +1600,7 @@ final class RoomWorld {
     }
 
     /// 숲의 별이 보이는 밤: 별자리가 나무·나무 띠에 가리지 않게 숲 속 빈터처럼 (나무 꼭대기가 눈높이에서 19도 아래로 보이게)
+    var starsVisible: Bool { forestSkyOpen }
     private var forestSkyOpen: Bool {
         room.place == "forest" && ["night", "dusk", "dawn"].contains(room.time) && ["clear", "cloudy", "wind"].contains(room.weather)
     }
@@ -3450,6 +3454,17 @@ final class RoomWorld {
                     layer(e, 20)
                     world.addChild(e)
                     emitters.append(e)
+                    // 높은 하늘(15m 위)에서부터 성기게 한 겹 더 — 위 3m 상자만으로는 올려다보면 2~3m 위에서 눈이 갑자기 생겨나
+                    // 그 위 하늘엔 눈이 없었음. 위쪽은 성기고 가까울수록 원래 밀도라 입자 수는 4분의 1쯤만 늚
+                    if w == "snow" || w == "heavysnow" {
+                        let hi2 = ceilY + 15
+                        let e2 = Self.precip(w, size: SIMD3<Float>(r.1.x - r.0.x, 0.05, r.1.y - r.0.y), height: hi2 - bottom, look: look, density: dens * 0.22)
+                        e2.position = SIMD3<Float>(c.x, hi2, c.y)
+                        e2.orientation = simd_quatf(angle: -angle, axis: [0, 1, 0])
+                        layer(e2, 20)
+                        world.addChild(e2)
+                        emitters.append(e2)
+                    }
                 }
             }
         }

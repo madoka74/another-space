@@ -161,7 +161,7 @@ private struct FurnPanel: View {
                     Spacer(minLength: 8)
                     if s.furnConfirm == "delete" {
                         Text("이 가구를 지울까요?").font(.callout)
-                        Button("지우기", role: .destructive) { s.deleteFurn() }.buttonStyle(.borderedProminent).tint(.red)
+                        Button(role: .destructive) { s.deleteFurn() } label: { Text("지우기").fontWeight(.semibold) }   // 빨간 글씨만 (빨간 바탕에 빨간 글씨라 안 보였음)
                         Button("아니요") { s.setFurnConfirm(nil) }
                     } else {
                         Button(role: .destructive) { s.setFurnConfirm("delete") } label: { Image(systemName: "trash") }
@@ -301,6 +301,7 @@ final class ExploreSession {
     @ObservationIgnored private var hands: HandTrackingProvider?
     @ObservationIgnored private var grip: [Int: (Float, Float, Float, Float)] = [:]   // 문 → (손이 문짝에 가장 가까웠던 거리, 처음 닿은 때, 마지막으로 닿아 있던 때, 닿은 쪽)
     @ObservationIgnored private var coverPeak: [Int: Float] = [:]   // 닫혀 있는 동안 가장 많이 막혔던 비율
+    @ObservationIgnored private var lowSince: [Int: (Float, Int)] = [:]   // 닫힌 문 그물이 '비었다'고 말하기 시작한 때·그동안 온 그물 수
     @ObservationIgnored private var leafLookAt: [Int: Float] = [:]   // 닫힌 실제 문짝을 마지막으로 바라본 때
     @ObservationIgnored private var closedAt: [Int: Float] = [:]    // 실제 문이 닫힘으로 바뀐 때
     @ObservationIgnored private var openedAt: [Int: Float] = [:]    // 실제 문이 마지막으로 열린 때 (그 뒤 3초 넘어 온 그물만 닫힘 증거)
@@ -348,6 +349,7 @@ final class ExploreSession {
     @ObservationIgnored private var turnSpeed: Float = 0
     @ObservationIgnored private var pinchOpenAt: [Float] = [-9, -9]
     @ObservationIgnored private var pinchCloseAt: [Float] = [-9, -9]
+    @ObservationIgnored private var pinchClosePos: [SIMD3<Float>] = [.zero, .zero]
     /// 손 추적으로 본 '집었다 놓기' 하나하나 (놓은 때, 눈앞에서 빠르게 한 손짓인지, 상태 0 = 아직 / 1 = 시스템 탭과 짝지음 / 2 = 손 탭으로 넣음)
     @ObservationIgnored private var pinchRel: [(t: Float, ok: Bool, state: Int)] = []
     /// 시스템 탭 중 아직 손 추적 놓기와 짝짓지 못한 것 (시스템 탭이 손 추적보다 먼저 온 경우)
@@ -368,6 +370,9 @@ final class ExploreSession {
     var furnSelBox: FurnBox? { furnSel.flatMap { $0 >= 0 && $0 < furnEdits.adds.count ? furnEdits.adds[$0] : nil } }
     @ObservationIgnored private var furnUndo: [FurnEdits] = []
     @ObservationIgnored private var furnPanel: Entity?
+    @ObservationIgnored private var furnYaw: Float = 0
+    @ObservationIgnored private var furnMoving = false
+    @ObservationIgnored private var furnPin: SIMD3<Float>?       // 막대로 옮겨 둔 때의 내 자리 (1m 넘게 걸어가면 다시 따라옴)
     @ObservationIgnored private let furnRoot = Entity()              // 저장 좌표 (공간 뿌리와 같은 자리 — 세계를 가린 동안에도 보임)
     @ObservationIgnored private var furnPreview: ModelEntity?
     @ObservationIgnored private var furnBoxes: [ModelEntity] = []
@@ -453,6 +458,8 @@ final class ExploreSession {
     @ObservationIgnored private var catLook: LookMode?
     // 블랭키씨 (방 안 — 지금 방 하나에 1명)
     @ObservationIgnored private var blankyIn: BlankyIndoor?
+    @ObservationIgnored private var bowl: SingingBowl?
+    @ObservationIgnored private var bowlTry: Float = 0
     @ObservationIgnored private var blankySeats: (room: Int, at: Float, list: [(SIMD2<Float>, SIMD2<Float>, Float)]) = (0, -100, [])
     @ObservationIgnored private var stillT: Float = 0
     @ObservationIgnored private var handPts: [SIMD3<Float>] = []        // 손바닥 가운데 (저장 좌표)
@@ -879,6 +886,7 @@ final class ExploreSession {
         let below = b.min.y - 0.035
         card.position = p - card.orientation.act(SIMD3<Float>(b.center.x, below, 0) * card.scale)
         faceDocent(card)
+        if tag.panel == "furn" { furnPin = head }
         if tag.panel == "hud" || tag.panel == "theme" {
             hudPinned = true
             hudUntil = max(hudUntil, t + 6)
@@ -909,6 +917,7 @@ final class ExploreSession {
         toyTrail.append((t, sp))
         if toyTrail.count > 12 { toyTrail.removeFirst() }
         if e.name == "catball" { cat?.holdBall(at: sp) } else if e.name == "dogstick" { dog?.holdStick(at: sp) }
+        else if e.name == "bowlmallet" { bowl?.hold(at: sp, eye: f.toSaved(head)) }
     }
 
     func dropToy(_ e: Entity) {
@@ -920,6 +929,7 @@ final class ExploreSession {
         }
         toyTrail.removeAll()
         if e.name == "catball" { cat?.releaseBall(vel: v) } else if e.name == "dogstick" { dog?.releaseStick(vel: v) }
+        else if e.name == "bowlmallet" { bowl?.release() }
     }
 
     private func faceDocent(_ card: Entity) {
@@ -1477,6 +1487,7 @@ final class ExploreSession {
         for (id, wld) in worlds { wld.tick(dt, active: id == current || id == hostNow) }
         soundTick(dt)
         placeHud(dt)
+        placeFurnPanel(dt)
         placeDocent(dt)
         furnTick()
         syncBars()
@@ -1485,6 +1496,7 @@ final class ExploreSession {
         catTick(dt)
         dogTick(dt)
         blankyTick(dt)
+        bowlTick(dt)
         themeFeatures(dt)
     }
 
@@ -1606,6 +1618,7 @@ final class ExploreSession {
                 cafeSets[rm.id] = (key, tb)
             }
             if let v = vox, let tb = cafeSets[rm.id]?.1 {
+                tb.avoid = blankyIn?.seatSpot.map { [$0] } ?? []
                 tb.tick(dt, head: f.toSaved(head), L: L, cellH: { u, w in v.cellH(u, w) })
             }
         } else {
@@ -1711,6 +1724,55 @@ final class ExploreSession {
 
     // MARK: 블랭키씨 (방 안)
     /// 지금 방이 카페·도시·전시관이면 그 방에 블랭키씨 1명 (Blanky.swift). 방·장소·표시 방식이 바뀌면 새로
+    /// 숲 싱잉볼: 별자리가 보이지 않는 숲(지금 방)에서, 방 가운데에 가장 가까운 평평한 가구 윗면(35cm~1.1m, 둘레 15cm까지 고름)에
+    /// 그릇과 말렛을 놓음. 가구는 탐험하며 더 보이므로 놓일 곳을 3초마다 다시 찾음. 방·테마·별자리가 바뀌면 치움
+    private func bowlTick(_ dt: Float) {
+        guard let L = layout, let d = data, let rm = d.rec.room(current) else { return }
+        let want = ready && introDone && fade > 0.5 && rm.place == "forest" && !(worlds[current]?.starsVisible ?? true)
+        if let b = bowl, !want || b.roomId != current || b.look != rm.lookMode {
+            b.remove()
+            bowl = nil
+        }
+        guard want else { return }
+        if let b = bowl { b.tick(dt); return }
+        bowlTry -= dt
+        guard bowlTry <= 0, let v = vox, let f = fit else { return }
+        bowlTry = 3
+        let rects = L.rects(current)
+        guard !rects.isEmpty else { return }
+        var lo = rects[0].0, hi = rects[0].1
+        for r in rects { lo = simd_min(lo, r.0); hi = simd_max(hi, r.1) }
+        let mid = (lo + hi) / 2
+        var best: (SIMD2<Float>, Float, Float)? = nil
+        var x = lo.x + 0.05
+        while x < hi.x {
+            var z = lo.y + 0.05
+            while z < hi.y {
+                let pp = SIMD2<Float>(x, z)
+                z += 0.1
+                let d = simd_distance(pp, mid)
+                if let b = best, d >= b.2 { continue }
+                guard let h = v.flatTop(pp), h >= 0.35, h <= 1.1 else { continue }
+                let fl = L.flat(pp)
+                guard L.at(x: fl.x, z: fl.y).room == current else { continue }
+                var ok = true
+                for o in [SIMD2<Float>(0.15, 0), SIMD2<Float>(-0.15, 0), SIMD2<Float>(0, 0.15), SIMD2<Float>(0, -0.15)] {
+                    guard let ho = v.flatTop(pp + o), abs(ho - h) < 0.06 else { ok = false; break }
+                }
+                if ok { best = (pp, h, d) }
+            }
+            x += 0.1
+        }
+        guard let pick = best else { return }
+        let fl = L.flat(pick.0)
+        let top = SIMD3<Float>(fl.x, L.floorY + pick.1, fl.y)
+        let me = f.toSaved(head)
+        let b = Tex.with(rm.lookMode) { SingingBowl(top: top, toMe: me - top, look: rm.lookMode, roomId: current) }
+        spaceRoot.addChild(b.root)
+        if furnHidden { b.root.isEnabled = false; furnHiddenList.append(b.root) }
+        bowl = b
+    }
+
     private func blankyTick(_ dt: Float) {
         guard let f = fit, let L = layout, let d = data else { return }
         let rm = d.rec.room(current)
@@ -1749,7 +1811,7 @@ final class ExploreSession {
                               ceil: L.ceil[min(255, max(1, current))])
         // 카페 앉을 자리: 나타나기 전에만 5초마다 다시 찾음 (탐험하며 가구가 더 보임)
         if rm.place == "cafe" && !b.placed && (blankySeats.room != current || t - blankySeats.at > 5) {
-            blankySeats = (current, t, blankySeatSpots(L))
+            blankySeats = (current, t, blankySeatSpots(L, taken: cafeSets[current]?.1.taken ?? []))
         }
         var arts: [(SIMD3<Float>, SIMD3<Float>)] = []
         if rm.place == "gallery", let w = worlds[current] { arts = w.hungArts.map { ($0.center, $0.normal) } }
@@ -1770,7 +1832,7 @@ final class ExploreSession {
     /// 앉는 면: 평평한 가구 윗면(36~56cm, flatTop — 둘레 30cm가 고름)이 엉덩이 뒤 10cm·양옆 15cm까지 이어지고, 앞 모서리에서
     /// 다리 둘 곳(모서리 앞 50cm × 폭 30cm)이 모두 빈 바닥(가구·탁자 없음)이고 이 방 안. 엉덩이는 앞 모서리에서 15cm 안쪽,
     /// 등 뒤 12cm가 앉는 면보다 높지 않아야 (등받이·벽에 몸이 묻히지 않게). 0.5.46은 다리 앞에 탁자·가구가 있어도 골라 다리·몸이 가구에 묻혔음
-    private func blankySeatSpots(_ L: Layout) -> [(SIMD2<Float>, SIMD2<Float>, Float)] {
+    private func blankySeatSpots(_ L: Layout, taken: [(SIMD2<Float>, Float)]) -> [(SIMD2<Float>, SIMD2<Float>, Float)] {
         guard let v = vox else { return [] }
         var out: [(SIMD2<Float>, SIMD2<Float>, Float)] = []
         func floorAt(_ q: SIMD2<Float>) -> Bool {
@@ -1807,6 +1869,8 @@ final class ExploreSession {
                         }
                         guard clear else { continue }
                         let s = L.flat(hip)
+                        // 잔·접시·꽃병 등 차림이 놓인 자리는 앉는 자리가 아님 (엉덩이·양옆 15cm·뒤 10cm 둘레에 물건이 없어야)
+                        guard !taken.contains(where: { simd_distance($0.0, s) < $0.1 + 0.25 }) else { continue }
                         out.append((s, simd_normalize(L.flat(hip + dd) - s), h))
                     }
                 }
@@ -2008,11 +2072,15 @@ final class ExploreSession {
     }
 
     /// 실제 문이 열렸다고 알게 됨. hold 초 동안은 다시 닫힘으로 치지 않음 (늦게 오는 그물·평면 무시)
-    private func realOpen(_ i: Int, hold: Float) {
+    /// strong: 문이 움직인 것을 직접 봄(손으로 당기거나 밂·문 자리에 섬·문 면이 젖혀짐). 그물 막힘이 줄었다는 것만으로 안 열림은 strong 아님 —
+    /// 그때는 다른 테마 사이 문을 열쇠 없이 열린 공간으로 바꾸지 않음(열쇠 문이 나옴). 0.5.50까지는 그물만으로 열린 문도 곧장 반대편이 뚫려 보여,
+    /// 닫힌 문 앞에서 '현실 원 ↔ 뚫림'이 몇 초마다 오갔음
+    private func realOpen(_ i: Int, hold: Float, strong: Bool = true) {
         if realClosed.contains(i) {
             realClosed.remove(i)
-            justOpened[i] = t - (closedAt[i] ?? t)          // 얼마 동안 닫혀 있었는지 (곁에서 1초 넘게 보던 문을 열면 열쇠 없이 열린 것으로)
+            if strong { justOpened[i] = t - (closedAt[i] ?? t) }   // 얼마 동안 닫혀 있었는지 (곁에서 1초 넘게 보던 문을 열면 열쇠 없이 열린 것으로)
         }
+        lowSince[i] = nil
         closedAt[i] = nil
         closeSince[i] = nil
         coverPeak[i] = nil
@@ -2337,10 +2405,20 @@ final class ExploreSession {
             // 문 면이 지금 가로막고 있으면(평면이 닫힘을 말함) 그물 막힘이 낮다는 것만으로는 열지 않음 — 문짝 그물은 구멍이 많아
             // 닫혀 있어도 45% 밑일 수 있음(닫힘↔열림이 번갈아 났음). 그때는 그물이 줄어듦(닫혀 있는 동안 가장 많던 때보다 15% 넘게)·거의 빔(15% 밑)일 때만
             let lowOpen = planeAcrossNow(i) ? (cv < 0.15 || ((coverPeak[i] ?? 0) > 0.3 && cv < (coverPeak[i] ?? 0) - 0.15)) : cv < 0.45
-            if realClosed.contains(i) && (lowOpen || dropped) {
-                realOpen(i, hold: 5)
-                shelveHits(i)
-                coverFresh[i] = 0
+            // 그물만으로 열림은 '비었다'는 그물이 1.5초 넘게 이어서(그물 2번 넘게) 와야 — 닫힌 문짝 그물은 갱신마다 막힌 칸이 들쭉날쭉해
+            // 한 번 낮게 온 그물로 열면, 3초 뒤 다시 닫히고 또 열리기를 되풀이했음(닫힌 문을 놓치면 부딪힘). 열림 기준도 30% 밑으로 낮춤(닫힘 55%와 멀리)
+            let lowNow = planeAcrossNow(i) ? lowOpen : cv < 0.3
+            if realClosed.contains(i) && (lowNow || dropped) {
+                var ls = lowSince[i] ?? (t, 0)
+                ls.1 += 1
+                lowSince[i] = ls
+                if t - ls.0 > 1.5 && ls.1 >= 2 {
+                    realOpen(i, hold: 5, strong: false)
+                    shelveHits(i)
+                    coverFresh[i] = 0
+                }
+            } else {
+                lowSince[i] = nil
             }
         }
     }
@@ -2361,7 +2439,7 @@ final class ExploreSession {
         let d = simd_distance(tp, ip)
         if !pinchClosed[i] {
             if d > 0.025 { pinchOpenAt[i] = t }
-            if d < 0.009 && t - pinchOpenAt[i] < 0.3 { pinchClosed[i] = true; pinchCloseAt[i] = t }
+            if d < 0.009 && t - pinchOpenAt[i] < 0.3 { pinchClosed[i] = true; pinchCloseAt[i] = t; pinchClosePos[i] = (tp + ip) / 2 }
         } else if d > 0.02 {
             pinchClosed[i] = false
             // 눈앞(시선 60도 안, 허리보다 위)에서 한 손짓만 — 무릎·소파 위에 둔 손가락이 저절로 붙었다 떨어지는 것은 탭이 아님
@@ -2371,7 +2449,9 @@ final class ExploreSession {
             // 놓은 손짓 하나 = 기록 하나. 바로 전(0.2초 안)에 시스템 탭이 왔으면 그 탭과 같은 손짓
             var st = 0
             if let k = sysTaps.lastIndex(where: { t - $0 < 0.3 }) { sysTaps.remove(at: k); st = 1 }
-            pinchRel.append((t: t, ok: inView && t - pinchCloseAt[i] < 0.5, state: st))
+            // 집은 채 손을 2cm 넘게 옮겼으면 끌기(창 글 넘기기·막대 끌기)지 탭이 아님 — 그림 해설을 넘길 때마다 뒤에 메뉴판이 떴음
+            let still = simd_distance((tp + ip) / 2, pinchClosePos[i]) < 0.02
+            pinchRel.append((t: t, ok: inView && still && t - pinchCloseAt[i] < 0.5, state: st))
         }
     }
 
@@ -2481,6 +2561,8 @@ final class ExploreSession {
             p.position = head + fw * 0.7 - SIMD3<Float>(0, 0.28, 0)
             faceDocent(p)
             p.isEnabled = true
+            furnYaw = atan2(-fw.x, -fw.z)
+            furnPin = nil
         }
     }
 
@@ -2509,6 +2591,7 @@ final class ExploreSession {
         if let g = dog { list.append(g.root); list.append(g.propRoot) }
         for (_, c) in cafeSets { list.append(c.1.root) }
         if let b = blankyIn { list.append(b.root) }
+        if let b = bowl { list.append(b.root) }
         if hide {
             for e in list where e.isEnabled { e.isEnabled = false; furnHiddenList.append(e) }
         } else {
@@ -2758,7 +2841,9 @@ final class ExploreSession {
             let h = v.heightAt(pl)
             if h > 0 && q.y - L.floorY <= h + 0.02 {
                 if let i = furnEdits.adds.firstIndex(where: { abs(pl.x - $0.cx) <= $0.w / 2 + 0.05 && abs(pl.y - $0.cz) <= $0.d / 2 + 0.05 }) {
-                    beginFurnEdit(i, before: furnEdits, isNew: false)
+                    let before = furnEdits
+                    let k = splitFurn(i, at: pl)
+                    beginFurnEdit(k, before: before, isNew: false)
                 } else {
                     pieceToBox(pl)
                 }
@@ -2782,6 +2867,42 @@ final class ExploreSession {
         furnEdits.adds.append(FurnBox(cx: (lo.x + hi.x) / 2, cz: (lo.y + hi.y) / 2, w: max(0.1, hi.x - lo.x), d: max(0.1, hi.y - lo.y), h: max(0.1, h)))
         applyFurn()
         beginFurnEdit(furnEdits.adds.count - 1, before: before, isNew: false)
+    }
+
+    /// 큰 상자(예전 판에서 이어진 가구를 통째로 바꾼 것 등, 한 변 1.3m 넘게)를 탭하면 탭한 곳 둘레 60cm만 따로 고를 수 있게 나눔:
+    /// 가로로 [왼쪽 | 탭한 줄 | 오른쪽], 탭한 줄은 세로로 [앞 | 탭한 칸 | 뒤]. 나뉜 조각은 높이·밑면이 같은 상자들 (모양은 그대로). 탭한 칸 번호를 돌려줌
+    private func splitFurn(_ i: Int, at pl: SIMD2<Float>) -> Int {
+        let b = furnEdits.adds[i]
+        guard b.w > 1.3 || b.d > 1.3 else { return i }
+        func cut(_ c: Float, _ len: Float, _ p: Float) -> [(Float, Float, Bool)] {     // (가운데, 길이, 탭한 조각인지)
+            guard len > 1.3 else { return [(c, len, true)] }
+            let lo = c - len / 2, hi = c + len / 2
+            let a0 = max(lo, min(hi - 0.6, p - 0.3)), a1 = a0 + 0.6
+            var out: [(Float, Float, Bool)] = []
+            if a0 - lo > 0.05 { out.append(((lo + a0) / 2, a0 - lo, false)) }
+            out.append(((a0 + a1) / 2, a1 - a0, true))
+            if hi - a1 > 0.05 { out.append(((a1 + hi) / 2, hi - a1, false)) }
+            return out
+        }
+        var parts: [FurnBox] = []
+        var pick = 0
+        for (x, w, hitX) in cut(b.cx, b.w, pl.x) {
+            if hitX {
+                for (z, d, hitZ) in cut(b.cz, b.d, pl.y) {
+                    var nb = b; nb.cx = x; nb.w = w; nb.cz = z; nb.d = d
+                    if hitZ { pick = parts.count }
+                    parts.append(nb)
+                }
+            } else {
+                var nb = b; nb.cx = x; nb.w = w
+                parts.append(nb)
+            }
+        }
+        furnEdits.adds.remove(at: i)
+        let base = furnEdits.adds.count
+        furnEdits.adds.append(contentsOf: parts)
+        applyFurn()
+        return base + pick
     }
 
     /// 빈 바닥에 새 가구 (50×50cm, 높이 45cm)
@@ -3235,6 +3356,34 @@ final class ExploreSession {
     // MARK: 안내판
     /// 알림판: 시선 아래쪽 70cm 앞 (거슬리지 않게), 메뉴판: 눈높이 조금 아래 85cm 앞 (현실 창처럼, 벽이 가까우면 그 앞).
     /// 나타날 때는 바로 그 자리에 (가까이 나타났다 멀어지지 않게), 그 뒤엔 고개를 크게 돌릴 때만 천천히 따라옴
+    /// 가구 맞추기 판은 나를 따라다님: 공간을 오가며 가구를 고치므로 처음 뜬 자리에 두면 멀어짐.
+    /// 고개를 조금 돌리는 정도(35°)나 제자리 움직임엔 가만있고(누르려는 버튼이 달아나지 않게), 그보다 돌아서거나 걸어가면 천천히 앞 아래로 옴.
+    /// 막대로 옮겨 두면 그 자리에 두었다가 1m 넘게 걸어가면 다시 따라옴
+    private func placeFurnPanel(_ dt: Float) {
+        guard furnMode, let p = furnPanel, p.isEnabled else { return }
+        if let pin = furnPin {
+            if simd_distance(SIMD2<Float>(pin.x, pin.z), SIMD2<Float>(head.x, head.z)) < 1.0 { faceDocent(p); return }
+            furnPin = nil
+        }
+        var f = SIMD3<Float>(fwd.x, 0, fwd.z)
+        guard simd_length(f) > 0.15 else { return }
+        f = simd_normalize(f)
+        let yaw = atan2(-f.x, -f.z)
+        var dy = yaw - furnYaw
+        while dy > .pi { dy -= 2 * .pi }
+        while dy < -.pi { dy += 2 * .pi }
+        if abs(dy) > 0.6 { furnYaw += dy * min(1, dt * 2.0) }
+        let q = simd_quatf(angle: furnYaw, axis: [0, 1, 0])
+        let target = head + q.act(SIMD3<Float>(0, 0, -0.7)) - SIMD3<Float>(0, 0.28, 0)
+        let off = target - p.position
+        if simd_length(off) > 0.35 || abs(dy) > 0.6 { furnMoving = true }
+        if furnMoving {
+            p.position += off * min(1, dt * 3)
+            if simd_length(off) < 0.03 { furnMoving = false }
+        }
+        faceDocent(p)
+    }
+
     private func placeHud(_ dt: Float) {
         guard let hud else { return }
         // 테마 판은 따로 된 판(크기가 늘 같음) — 메뉴판이 커지며 버튼이 미끄러지듯 움직이지 않게, 메뉴판 자리에 바로 바꿔 보임
