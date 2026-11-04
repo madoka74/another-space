@@ -463,10 +463,12 @@ final class Scenery {
         let y = floorY - 30
         let colors: [SIMD3<Float>] = [[0.72, 0.1, 0.1], [0.92, 0.92, 0.9], [0.12, 0.18, 0.34], [0.14, 0.14, 0.15], [0.62, 0.64, 0.66],
                                       [0.24, 0.34, 0.28], [0.95, 0.76, 0.12], [0.48, 0.5, 0.56]]
+        let offs: [Float] = (0..<8).map { _ in Float.random(in: 18...140, using: &g) * (Bool.random(using: &g) ? 1 : -1) }
+        addRoads(offs, y: y, len: 360)
         for k in 0..<8 {
             let along = k % 2 == 0 ? ex : ez
             let side = k % 2 == 0 ? ez : ex
-            let off = Float.random(in: 18...140, using: &g) * (Bool.random(using: &g) ? 1 : -1)
+            let off = offs[k]
             let len: Float = 360
             let a = center + side * off - along * (len / 2) + SIMD3<Float>(0, y - center.y, 0)
             for c in 0..<4 {
@@ -491,6 +493,58 @@ final class Scenery {
     }
 
     /// 자동차 한 대 (앞 = +z). kind 0 승용차 1 SUV 2 택시 3 버스
+    /// 차가 달리는 줄마다 도로: 아스팔트(차로 둘, 폭 7.6m) + 양옆 보도(2m), 가운데 노란 겹선·양 끝 흰 실선·차로 사이가 아니라 가운데만 —
+    /// 가로세로 도로가 만나는 곳(교차로)엔 칠한 선을 긋지 않음. 예전엔 검은 먼 땅 위를 차만 달려 이상했음(0.5.52)
+    private func addRoads(_ offs: [Float], y: Float, len: Float) {
+        var asphalt = Geo(), walk = Geo(), paint = Geo(), white = Geo(), lines = Geo()
+        let line = look == .line
+        let half: Float = 3.8, sw: Float = 2.0
+        for k in 0..<offs.count {
+            let along = k % 2 == 0 ? ex : ez
+            let side = k % 2 == 0 ? ez : ex
+            let c0 = center + side * offs[k] + SIMD3<Float>(0, y - center.y, 0)
+            let lift: Float = k % 2 == 0 ? 0.03 : 0.05                      // 교차로에서 두 도로 면이 겹쳐 깜빡이지 않게
+            let a = c0 - along * (len / 2), b = c0 + along * (len / 2)
+            func strip(_ g: inout Geo, _ s0: Float, _ s1: Float, _ dy: Float, tile: Float) {
+                let p0 = a + side * s0, p1 = b + side * s0, p2 = b + side * s1, p3 = a + side * s1
+                let up = SIMD3<Float>(0, lift + dy, 0)
+                g.quad(p0 + up, p1 + up, p2 + up, p3 + up, SIMD2<Float>(0, 0), SIMD2<Float>(len / tile, 0), SIMD2<Float>(len / tile, (s1 - s0) / tile), SIMD2<Float>(0, (s1 - s0) / tile))
+            }
+            strip(&asphalt, -half, half, 0, tile: 6)
+            strip(&walk, half, half + sw, 0.12, tile: 2)
+            strip(&walk, -half - sw, -half, 0.12, tile: 2)
+            if line {
+                for sv: Float in [-half, half] { lines.stroke(a + side * sv + SIMD3<Float>(0, lift + 0.13, 0), b + side * sv + SIMD3<Float>(0, lift + 0.13, 0), width: 0.12) }
+            }
+            // 교차로 자리 (이 도로 따라 잰 거리): 직각으로 지나는 도로들
+            let cross = offs.indices.filter { ($0 % 2) != (k % 2) }.map { offs[$0] - simd_dot(c0 - center, along) }
+            func free(_ s: Float) -> Bool { !cross.contains { abs($0 - s) < half + sw + 0.5 } }
+            var s: Float = -len / 2
+            while s < len / 2 {
+                let s1 = min(len / 2, s + 3)
+                if free(s) && free(s1) {
+                    // 가운데 노란 겹선(끊김 없이 3m씩) + 양 끝 흰 실선
+                    for (o, w) in [(Float(-0.12), Float(0.12)), (0.12, 0.12), (-half + 0.3, 0.15), (half - 0.3, 0.15)] {
+                        let p = c0 + along * s + side * o, q = c0 + along * s1 + side * o
+                        let up = SIMD3<Float>(0, lift + 0.012, 0)
+                        let h = side * (w / 2)
+                        if line { if abs(o) < 0.2 { lines.stroke(p + up, q + up, width: 0.1) } }
+                        else if abs(o) < 0.2 { paint.quad(p - h + up, q - h + up, q + h + up, p + h + up, .zero, .zero, .zero, .zero) }
+                        else { white.quad(p - h + up, q - h + up, q + h + up, p + h + up, .zero, .zero, .zero, .zero) }
+                    }
+                }
+                s = s1
+            }
+        }
+        let am: RealityKit.Material = line ? Ink.paper(1) : Tex.unlit("concrete", tint: [0.27, 0.27, 0.29], folder: "tex", sampler: Tex.tiling)   // 아스팔트 무늬가 없어 콘크리트를 어둡게
+        let wm: RealityKit.Material = line ? Ink.paper(0) : Tex.unlit("concrete", tint: [0.85, 0.85, 0.83], folder: "tex", sampler: Tex.tiling)
+        if let e = asphalt.entity("cityRoads", am) { far.addChild(e) }
+        if let e = walk.entity("citySidewalks", wm) { far.addChild(e) }
+        if !line, let e = paint.entity("cityRoadPaint", UnlitMaterial(color: Tex.color([0.92, 0.78, 0.25]))) { far.addChild(e) }
+        if !line, let e = white.entity("cityRoadEdge", UnlitMaterial(color: Tex.color([0.88, 0.88, 0.86]))) { far.addChild(e) }
+        if line, let e = lines.entity("cityRoadLines", Ink.line) { far.addChild(e) }
+    }
+
     private func makeCar(kind: Int, color: SIMD3<Float>, night: Bool) -> Entity {
         let car = Entity()
         let line = look == .line

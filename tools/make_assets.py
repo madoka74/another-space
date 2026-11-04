@@ -276,6 +276,24 @@ def sky(time, cond, cloud_tex):
     return np.clip(col, 0, 255)
 
 
+def _sky_seam(img, k=40):
+    """하늘 구의 이음(그림 왼쪽 끝 = 오른쪽 끝, 방위 0°)을 매끈하게: 이음이 가운데 오게 반 바퀴 돌린 뒤 가운데 ±k칸만
+    가로로 부드럽게 흐려(가운데일수록 많이) 되돌림. 줄일 때 끝 처리·JPEG 덩어리 차이로 생긴 작은 단차가 흐린 하늘에서
+    세로 줄로 보였음(0.5.51·0.5.52 바다 오전 흐림)"""
+    a = np.roll(np.asarray(img, dtype=np.float32), img.shape[1] // 2, axis=1)
+    c = a.shape[1] // 2
+    seg = a[:, c - 2 * k:c + 2 * k].copy()
+    ker = np.exp(-0.5 * (np.arange(-12, 13) / 5.0) ** 2); ker /= ker.sum()
+    bl = seg.copy()
+    for ch in range(seg.shape[2]):
+        for y in range(seg.shape[0]):
+            bl[y, :, ch] = np.convolve(np.pad(seg[y, :, ch], 12, mode='edge'), ker, mode='valid')
+    x = np.abs(np.arange(-2 * k, 2 * k) + 0.5) / k
+    w = np.clip(1 - x, 0, 1)[None, :, None]
+    a[:, c - 2 * k:c + 2 * k] = seg * (1 - w) + bl * w
+    return np.roll(a, -(img.shape[1] // 2), axis=1)
+
+
 def skies():
     """하늘 20장 (시간 5 × 상태 4): Poly Haven 실사 하늘을 받아 두었으면 그것으로, 없으면 직접 그림"""
     cloud_tex = noise(2.6, 1024, 77, lowcut=6) * 0.6 + noise(2.0, 1024, 78, lowcut=6) * 0.4
@@ -285,7 +303,7 @@ def skies():
             if img is None:
                 img = sky(t, c, cloud_tex)
                 print('  하늘(직접 그림):', t, c, flush=True)
-            save_jpg(f'sky_{t}_{c}', img, folder='sky', q=90)
+            save_jpg(f'sky_{t}_{c}', _sky_seam(img), folder='sky', q=95)
 
 
 def _ph_sky(t, c):
@@ -1593,15 +1611,16 @@ def glow():
 SR = 48000
 
 
-def save_wav(name, x, peak_db):
+def save_wav(name, x, peak_db, loop=False):
     import wave
     os.makedirs(os.path.join(OUT, 'sfx'), exist_ok=True)
     x = np.asarray(x, dtype=float)
     x = x / (np.max(np.abs(x)) + 1e-9) * (10 ** (peak_db / 20))
     # 앞뒤 2ms 살짝 열고 닫기 (딸깍 소리 방지)
     k = int(SR * 0.002)
-    x[:k] *= np.linspace(0, 1, k)
-    x[-k:] *= np.linspace(1, 0, k)
+    if not loop:                         # 되풀이 소리는 끝이 처음과 이어지므로 닫지 않음 (닫으면 이음마다 딸깍)
+        x[:k] *= np.linspace(0, 1, k)
+        x[-k:] *= np.linspace(1, 0, k)
     with wave.open(os.path.join(OUT, 'sfx', name + '.wav'), 'wb') as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
         w.writeframes((np.clip(x, -1, 1) * 32767).astype('<i2').tobytes())
@@ -2067,7 +2086,6 @@ def misc_sounds(r):
         for k in range(r.integers(1, 3)):
             _place(buf, _bell(r.uniform(2400, 3400), 0.5, 14, partials=((1, 1), (2.32, 0.5), (4.1, 0.25))), k * r.uniform(0.08, 0.2))
         save_wav(f'cup_clink{i}', buf, -24)
-    blanky_steps(r)
     singing_bowl(r)
 
 
@@ -2092,18 +2110,14 @@ def singing_bowl(r):
         k = int(SR * 0.006)
         x[:k] *= np.linspace(0, 1, k)
         save_wav(name, x, -9 if hard > 0.9 else -15)
-
-
-def blanky_steps(r):
-    """블랭키씨 발소리: 말랑한 발바닥이 바닥에 닿는 낮고 부드러운 '툭' + 아주 옅게 끌리는 소리 (4가지, 조용히)"""
-    for i in range(1, 5):
-        dur = 0.22
-        t = _t(dur)
-        n = r.standard_normal(len(t))
-        thump = _lowpass(n, r.uniform(380, 520)) * np.exp(-t * r.uniform(38, 50))
-        body = np.sin(2 * np.pi * r.uniform(70, 95) * t) * np.exp(-t * 45) * 0.6
-        scuff = _lowpass(n - _lowpass(n, 700), 2200) * np.interp(t, [0, 0.02, 0.09, dur], [0, 0.08, 0.03, 0])
-        save_wav(f'blanky_step{i}', thump + body + scuff, -16)   # 0.5.52: -27은 너무 작아 기본 소리에 묻혀 안 들렸음
+    # 문지른 노래(되풀이, 6초 이음 없이): 테두리를 문지르면 기본음이 차오르며 맥놀이로 '웅~웅'. 모든 음을 6초에 꼭 맞는 진동수로 (1/6Hz 단위)
+    dur = 6.0
+    t = _t(dur)
+    x = (np.sin(2 * np.pi * 196.0 * t) + 0.8 * np.sin(2 * np.pi * 196.5 * t + 0.4)
+         + 0.22 * np.sin(2 * np.pi * 541.0 * t) + 0.18 * np.sin(2 * np.pi * (541.0 + 1.0 / 3) * t + 1.1)
+         + 0.05 * np.sin(2 * np.pi * 1058.5 * t))
+    x *= 0.85 + 0.15 * np.sin(2 * np.pi * t / 3.0)
+    save_wav('bowl_sing', x, -12, loop=True)
 
 
 def scan_grid():

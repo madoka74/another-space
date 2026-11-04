@@ -460,6 +460,7 @@ final class ExploreSession {
     @ObservationIgnored private var blankyIn: BlankyIndoor?
     @ObservationIgnored private var bowl: SingingBowl?
     @ObservationIgnored private var bowlTry: Float = 0
+    @ObservationIgnored private var malletT: Float = 0
     @ObservationIgnored private var blankySeats: (room: Int, at: Float, list: [(SIMD2<Float>, SIMD2<Float>, Float)]) = (0, -100, [])
     @ObservationIgnored private var stillT: Float = 0
     @ObservationIgnored private var handPts: [SIMD3<Float>] = []        // 손바닥 가운데 (저장 좌표)
@@ -917,7 +918,38 @@ final class ExploreSession {
         toyTrail.append((t, sp))
         if toyTrail.count > 12 { toyTrail.removeFirst() }
         if e.name == "catball" { cat?.holdBall(at: sp) } else if e.name == "dogstick" { dog?.holdStick(at: sp) }
-        else if e.name == "bowlmallet" { bowl?.hold(at: sp, eye: f.toSaved(head)) }
+        else if e.name == "bowlmallet", let b = bowl {
+            let dt = max(0.001, min(0.1, t - malletT))
+            malletT = t
+            if let (gp, ax) = malletGrip(near: p) { b.hold(grip: f.toSaved(gp), axis: f.dirToSaved(ax), dt: dt) }
+            else {
+                var d = p - head; d.y -= 0.12                                    // 손을 못 찾으면 눈에서 손 쪽으로
+                b.hold(grip: sp, axis: f.dirToSaved(simd_length(d) > 0.01 ? simd_normalize(d) : SIMD3<Float>(0, 0, -1)), dt: dt)
+            }
+        }
+    }
+
+    /// 말렛을 쥔 손 (잡은 자리에 가까운 손): 쥔 자리(손바닥 가운데)와 말렛이 뻗는 쪽 — 망치·채를 쥐듯 엄지 쪽(검지 마디 ← 새끼 마디)으로,
+    /// 손등 마디 쪽(손목 → 가운뎃손가락 마디)으로 조금 기울여. 손목을 꺾어 치면 그대로 말렛 머리가 휨
+    private func malletGrip(near wp: SIMD3<Float>) -> (SIMD3<Float>, SIMD3<Float>)? {
+        guard let hp = hands, hp.state == .running else { return nil }
+        var best: (Float, SIMD3<Float>, SIMD3<Float>)? = nil
+        for a in [hp.latestAnchors.leftHand, hp.latestAnchors.rightHand] {
+            guard let a, a.isTracked, let sk = a.handSkeleton else { continue }
+            func jp(_ n: HandSkeleton.JointName) -> SIMD3<Float>? {
+                let j = sk.joint(n)
+                guard j.isTracked else { return nil }
+                return simd_make_float3((a.originFromAnchorTransform * j.anchorFromJointTransform).columns.3)
+            }
+            guard let w = jp(.wrist), let m = jp(.middleFingerKnuckle), let i = jp(.indexFingerKnuckle), let l = jp(.littleFingerKnuckle) else { continue }
+            let palm = (m + i + l) / 3 * 0.7 + w * 0.3
+            let dd = simd_distance(palm, wp)
+            guard dd < 0.25, best == nil || dd < best!.0 else { continue }
+            let across = simd_length(i - l) > 1e-3 ? simd_normalize(i - l) : SIMD3<Float>(1, 0, 0)
+            let fwdH = simd_length(m - w) > 1e-3 ? simd_normalize(m - w) : SIMD3<Float>(0, 0, -1)
+            best = (dd, palm, simd_normalize(across * 0.8 + fwdH * 0.6))
+        }
+        return best.map { ($0.1, $0.2) }
     }
 
     func dropToy(_ e: Entity) {
@@ -1767,7 +1799,7 @@ final class ExploreSession {
         let fl = L.flat(pick.0)
         let top = SIMD3<Float>(fl.x, L.floorY + pick.1, fl.y)
         let me = f.toSaved(head)
-        let b = Tex.with(rm.lookMode) { SingingBowl(top: top, toMe: me - top, look: rm.lookMode, roomId: current) }
+        let b = Tex.with(rm.lookMode) { SingingBowl(top: top, toMe: me - top, floorY: L.floorY, look: rm.lookMode, roomId: current) }
         spaceRoot.addChild(b.root)
         if furnHidden { b.root.isEnabled = false; furnHiddenList.append(b.root) }
         bowl = b
@@ -2072,13 +2104,10 @@ final class ExploreSession {
     }
 
     /// 실제 문이 열렸다고 알게 됨. hold 초 동안은 다시 닫힘으로 치지 않음 (늦게 오는 그물·평면 무시)
-    /// strong: 문이 움직인 것을 직접 봄(손으로 당기거나 밂·문 자리에 섬·문 면이 젖혀짐). 그물 막힘이 줄었다는 것만으로 안 열림은 strong 아님 —
-    /// 그때는 다른 테마 사이 문을 열쇠 없이 열린 공간으로 바꾸지 않음(열쇠 문이 나옴). 0.5.50까지는 그물만으로 열린 문도 곧장 반대편이 뚫려 보여,
-    /// 닫힌 문 앞에서 '현실 원 ↔ 뚫림'이 몇 초마다 오갔음
-    private func realOpen(_ i: Int, hold: Float, strong: Bool = true) {
+    private func realOpen(_ i: Int, hold: Float) {
         if realClosed.contains(i) {
             realClosed.remove(i)
-            if strong { justOpened[i] = t - (closedAt[i] ?? t) }   // 얼마 동안 닫혀 있었는지 (곁에서 1초 넘게 보던 문을 열면 열쇠 없이 열린 것으로)
+            justOpened[i] = t - (closedAt[i] ?? t)          // 얼마 동안 닫혀 있었는지 (곁에서 1초 넘게 보던 닫힌 문을 열면 어떤 증거로 알았든 열쇠 없이 바로 열린 공간 — 기준서 1, 열쇠 문은 한 번뿐)
         }
         lowSince[i] = nil
         closedAt[i] = nil
@@ -2413,7 +2442,7 @@ final class ExploreSession {
                 ls.1 += 1
                 lowSince[i] = ls
                 if t - ls.0 > 1.5 && ls.1 >= 2 {
-                    realOpen(i, hold: 5, strong: false)
+                    realOpen(i, hold: 5)
                     shelveHits(i)
                     coverFresh[i] = 0
                 }
@@ -2439,7 +2468,11 @@ final class ExploreSession {
         let d = simd_distance(tp, ip)
         if !pinchClosed[i] {
             if d > 0.025 { pinchOpenAt[i] = t }
-            if d < 0.009 && t - pinchOpenAt[i] < 0.3 { pinchClosed[i] = true; pinchCloseAt[i] = t; pinchClosePos[i] = (tp + ip) / 2 }
+            if d < 0.009 && t - pinchOpenAt[i] < 0.3 {
+                pinchClosed[i] = true; pinchCloseAt[i] = t
+                let kj = sk.joint(.middleFingerKnuckle)
+                pinchClosePos[i] = kj.isTracked ? simd_make_float3((a.originFromAnchorTransform * kj.anchorFromJointTransform).columns.3) : (tp + ip) / 2
+            }
         } else if d > 0.02 {
             pinchClosed[i] = false
             // 눈앞(시선 60도 안, 허리보다 위)에서 한 손짓만 — 무릎·소파 위에 둔 손가락이 저절로 붙었다 떨어지는 것은 탭이 아님
@@ -2449,8 +2482,13 @@ final class ExploreSession {
             // 놓은 손짓 하나 = 기록 하나. 바로 전(0.2초 안)에 시스템 탭이 왔으면 그 탭과 같은 손짓
             var st = 0
             if let k = sysTaps.lastIndex(where: { t - $0 < 0.3 }) { sysTaps.remove(at: k); st = 1 }
-            // 집은 채 손을 2cm 넘게 옮겼으면 끌기(창 글 넘기기·막대 끌기)지 탭이 아님 — 그림 해설을 넘길 때마다 뒤에 메뉴판이 떴음
-            let still = simd_distance((tp + ip) / 2, pinchClosePos[i]) < 0.02
+            // 글을 넘길 수 있는 창(그림 해설·별자리 정보)이 떠 있을 때만: 집은 채 손(손등 마디)을 3cm 넘게 옮겼으면 끌기(글 넘기기)지 탭이 아님 —
+            // 해설을 넘길 때마다 뒤에 메뉴판이 떴음. 0.5.52는 이 확인을 늘 했고 손가락 끝 가운데로 재서, 손가락을 벌리는 것만으로도 2cm가 넘어
+            // 손 추적 탭 보조가 거의 막혀 탭이 두세 번에 한 번씩 안 먹혔음
+            let kj = sk.joint(.middleFingerKnuckle)
+            let kp = kj.isTracked ? simd_make_float3((a.originFromAnchorTransform * kj.anchorFromJointTransform).columns.3) : (tp + ip) / 2
+            let scrollable = (docentCard?.isEnabled ?? false) || (starCard?.isEnabled ?? false)
+            let still = !scrollable || simd_distance(kp, pinchClosePos[i]) < 0.03
             pinchRel.append((t: t, ok: inView && still && t - pinchCloseAt[i] < 0.5, state: st))
         }
     }

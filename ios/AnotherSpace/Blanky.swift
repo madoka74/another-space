@@ -780,6 +780,7 @@ final class BlankyCrowd {
         var dir: Float = 1
         var seat: Float = 0, foot: Float = 0
         var lookDown = false
+        var blockT: Float = 0              // 다른 블랭키씨에 막혀 기다린 시간
         init(_ f: BlankyFigure, _ k: Kind, at p: SIMD3<Float>, yaw y: Float, speed s: Float, t t0: Float, wait w: Float) {
             fig = f; kind = k; pos = p; yaw = y; speed = s; t = t0; wait = w
         }
@@ -1086,12 +1087,32 @@ final class BlankyCrowd {
                 turn(a, want, dt)
                 if abs(BK.adiff(want, a.yaw)) < 0.7 {
                     let stepLen = min(d, a.speed * dt)
-                    a.pos += (w - a.pos) * (stepLen / d)
-                    a.phase += 2 * .pi * stepLen / (0.62 * a.fig.H)
+                    let np = a.pos + (w - a.pos) * (stepLen / d)
+                    // 다른 블랭키씨와 서로 통과하지 않게: 다음 걸음이 누군가의 70cm 안으로 더 다가가면 서서 기다림(상대가 지나가면 감).
+                    // 상대가 앉아 있거나 서 있어 1.5초 넘게 막히면 다른 곳으로 (0.5.52까지 서로 몸을 뚫고 지나감)
+                    let near = agents.contains { b in
+                        guard b !== a, !b.hidden else { return false }
+                        let dn = simd_distance(SIMD2<Float>(np.x, np.z), SIMD2<Float>(b.pos.x, b.pos.z))
+                        let d0 = simd_distance(SIMD2<Float>(a.pos.x, a.pos.z), SIMD2<Float>(b.pos.x, b.pos.z))
+                        return dn < 0.7 && dn < d0
+                    }
+                    if near {
+                        a.blockT += dt
+                        if a.blockT > 1.5 {
+                            a.blockT = 0
+                            a.path = []
+                            a.wait = Float.random(in: 0.5...2, using: &g)
+                        }
+                    } else {
+                        a.blockT = 0
+                        a.pos = np
+                        a.phase += 2 * .pi * stepLen / (0.62 * a.fig.H)
+                    }
+                    walking = !near                         // 기다리는 동안은 서 있는 자세
                 } else {
                     a.phase += dt * 2.2                     // 돌아서는 동안 제자리 걸음
+                    walking = true
                 }
-                walking = true
             }
         } else {
             if let f = a.face { turn(a, f, dt) }
@@ -1406,7 +1427,6 @@ final class BlankyIndoor {
                         if (c.pass(np) || !c.pass(pos)) && stuckT < 2.5 {
                             pos = np
                             phase += 2 * .pi * stepLen / (0.62 * H)
-                            footstep(dMe)
                         } else if replans < 2, let pth = HomeCat.plan(from: pos, to: tg, reach: 0.12, c), !pth.isEmpty {
                             replans += 1                                    // 그새 가구가 보여 길이 막힘 → 한 번 다시 찾음
                             path = pth
@@ -1515,17 +1535,6 @@ final class BlankyIndoor {
             if d > 1.2 && d < 3.2 && c.free(q) && simd_distance(q, me) > 1.6 && go(q, c, me) { return }
         }
         wait = 2
-    }
-
-    /// 걷는 동안 발이 바닥에 닿을 때마다(걸음 위상 반 바퀴) 가까이(3.5m 안) 있으면 살짝 발소리
-    private var stepN = 0
-    private func footstep(_ dMe: Float) {
-        let n = Int(phase / .pi)
-        guard n != stepN else { return }
-        stepN = n
-        guard dMe < 3.5 else { return }
-        _ = Sfx.play("blanky_step\(Int.random(in: 1...4, using: &g))", in: root, at: SIMD3<Float>(pos.x, floorY + 0.02, pos.y),
-                     gain: Double(-3 - 1.5 * dMe), life: 1)
     }
 
     /// q 까지 길이 있으면 떠남 (없으면 다른 곳을 고르게 false). 길이 내 곁 1m 안을 지나가도 고르지 않음
