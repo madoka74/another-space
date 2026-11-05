@@ -47,6 +47,10 @@ final class SingingBowl {
     static let headR: Float = 0.016             // 머리 반지름
     static let stickR: Float = 0.009
     static let gripAt: Float = 0.07             // 쥐는 자리 (자루 끝에서)
+    static let cushionR: Float = 0.058, cushionY: Float = 0.014, cushionT: Float = 0.015     // 방석 고리 (반지름·높이·굵기)
+    /// 부딪힘용 그릇 단면: 속이 찬 그릇(바깥 겉면 + 테두리 위를 덮은 뚜껑) — 얇은 벽(5mm)은 빠른 말렛이 한 번에 건너뛰어 반대쪽으로
+    /// 밀려나 '관통'했음(0.5.57). 꽉 찬 덩어리면 어디서 들어가도 늘 바깥(옆·위)으로 밀려남. 그릇 안쪽은 치지 않음
+    static let solid: [SIMD2<Float>] = [[0, 0.004], [0.045, 0.004], [0.062, 0.016], [0.076, 0.034], [0.084, 0.056], [0.087, 0.074], [0.0855, 0.078], [0, 0.078]]
 
     /// top: 가구 윗면 가운데 (저장 좌표), toMe: 그 자리에서 나를 향한 쪽(수평) — 말렛을 그릇 오른쪽 앞에 둠,
     /// ground: 그 자리(저장 좌표 xz)의 가구 윗면·바닥 높이(저장 좌표 y) — 놓은 말렛이 그 위에 떨어져 눕고, 가구 속으로 숨지 않게
@@ -70,9 +74,25 @@ final class SingingBowl {
         }
         // 방석 (둥근 고리)
         var cu = Solid()
-        var loop: [SIMD3<Float>] = []
-        for k in 0...24 { let a = Float(k) / 24 * 2 * .pi; loop.append(SIMD3<Float>(cos(a) * 0.058, 0.014, sin(a) * 0.058)) }
-        cu.tube(loop, radius: { _ in 0.015 }, seg: 10)
+        // 둥근 고리(토러스)를 직접 — 관을 고리로 이어 붙이면 시작·끝에서 단면이 비틀려 한쪽이 뚫려 보였음(0.5.57)
+        let nu = 32, nv = 12
+        let base = UInt32(cu.pos.count)
+        for i in 0...nu {
+            let a = Float(i) / Float(nu) * 2 * .pi
+            let cdir = SIMD3<Float>(cos(a), 0, sin(a))
+            for j in 0...nv {
+                let b = Float(j) / Float(nv) * 2 * .pi
+                let nrm = cdir * cos(b) + SIMD3<Float>(0, sin(b), 0)
+                cu.pos.append(cdir * Self.cushionR + SIMD3<Float>(0, Self.cushionY, 0) + nrm * Self.cushionT)
+                cu.nrm.append(nrm)
+            }
+        }
+        for i in 0..<UInt32(nu) {
+            for j in 0..<UInt32(nv) {
+                let a = base + i * UInt32(nv + 1) + j, b = a + UInt32(nv + 1)
+                cu.idx += [a, b, a + 1, a + 1, b, b + 1, a, a + 1, b, a + 1, b + 1, b]
+            }
+        }
         cu.disc(r: 0.05, at: SIMD3<Float>(0, 0.006, 0))
         if let m = cu.mesh("bowlCushion") {
             let e = ModelEntity(mesh: m, materials: [mat([0.55, 0.16, 0.14], rough: 0.9, metal: 0)])
@@ -144,7 +164,7 @@ final class SingingBowl {
             sleeping = false
             tidy = 1
             syncFromMallet()
-            G = E + simd_normalize(H - E) * Self.gripAt
+            G = simd_length(H - E) > 1e-4 ? E + simd_normalize(H - E) * Self.gripAt : E
             Gv = .zero
             touching = false
         }
@@ -185,8 +205,10 @@ final class SingingBowl {
         for k in 1...4 {
             let u = Float(k) / 5
             let x = E + (H - E) * u
-            let (p, _, _, _) = push(x, Self.stickR)
-            if simd_length(p) > 1e-6 { E += p * (1 - u) * 1.6; H += p * u * 1.6 }
+            var (p, _, _, _) = push(x, Self.stickR)
+            let pl = simd_length(p)
+            if pl > 0.03 { p *= 0.03 / pl }                                   // 한 번에 3cm까지만 (값이 튀어 커지지 않게)
+            if pl > 1e-6 { E += p * (1 - u) * 1.6; H += p * u * 1.6 }
         }
     }
 
@@ -217,6 +239,8 @@ final class SingingBowl {
                 let w: Float = 26
                 let acc = (want - H) * (w * w) - (Hv - Gv) * (2 * 0.7 * w)
                 Hv += acc * h
+                let hl = simd_length(Hv)
+                if hl > 20 { Hv *= 20 / hl }
                 H += Hv * h
                 // 막대: 머리는 쥔 자리에서 늘 12cm
                 var gh = H - G
@@ -233,7 +257,8 @@ final class SingingBowl {
                     if let n2 = nrm, !touching, gap <= 0.002 {
                         let sp = -simd_dot(Hv, n2)
                         touching = true
-                        if sp > 0.05 { strike(sp) }
+                        let rx = simd_length(SIMD2<Float>(H.x, H.z))
+                        if sp > 0.05 && (abs(n2.y) < 0.8 || rx > 0.065) { strike(sp) }     // 옆면·테두리 (그릇 위 가운데·방석은 소리 없음)
                     }
                     H += p
                     if into > 0 { Hv += pn * into * 1.3 }
@@ -243,9 +268,8 @@ final class SingingBowl {
                 stickPush()
                 let (pe, _, _, _) = push(E, Self.stickR)
                 E += pe
-                if simd_length(E - e0) > 1e-6 || simd_length(H - h0) > 1e-6 {
-                    let gNew = E + simd_normalize(H - E) * Self.gripAt
-                    G = gNew
+                if simd_length(E - e0) > 1e-6 || simd_length(H - h0) > 1e-6, simd_length(H - E) > 1e-4 {
+                    G = E + simd_normalize(H - E) * Self.gripAt
                 }
                 if gap > 0.01 { touching = false }
             }
@@ -258,7 +282,8 @@ final class SingingBowl {
             for _ in 0..<n {
                 Ev.y -= 9.8 * h; Hv.y -= 9.8 * h
                 // 거의 곧게 선 채 한 점으로 닿으면 쓰러짐 (완벽히 균형 잡혀 서 있지 않게)
-                let ax = simd_normalize(H - E)
+                let dEH = H - E
+                let ax = simd_length(dEH) > 1e-4 ? dEH / simd_length(dEH) : SIMD3<Float>(1, 0, 0)
                 if abs(ax.y) > 0.85 {
                     var hz = SIMD3<Float>(ax.x, 0, ax.z)
                     hz = simd_length(hz) > 1e-4 ? simd_normalize(hz) : SIMD3<Float>(0.7, 0, 0.7)
@@ -278,6 +303,10 @@ final class SingingBowl {
                 }
                 // 빠르기는 실제로 옮겨진 만큼 (부딪혀 막힌 쪽은 사라짐) + 윗면·바닥에 닿은 점은 마찰로 미끄러짐이 줄어듦
                 Ev = (E - e0) / h; Hv = (H - h0) / h
+                for v in [0, 1] {                                              // 20m/s 넘게는 빠르지 않게 (값이 튀어 커지지 않게)
+                    let l = simd_length(v == 0 ? Ev : Hv)
+                    if l > 20 { if v == 0 { Ev *= 20 / l } else { Hv *= 20 / l } }
+                }
                 let k = exp(-10 * h)
                 if E.y <= groundL(E) + Self.stickR + 0.002 { Ev.x *= k; Ev.z *= k }
                 if H.y <= groundL(H) + Self.headR + 0.002 { Hv.x *= k; Hv.z *= k }
@@ -287,16 +316,19 @@ final class SingingBowl {
             if calm > 0.4 {
                 sleeping = true; Ev = .zero; Hv = .zero
                 // 그릇 위·속에 걸쳐 멈췄으면 그릇 옆 제자리로 내려놓음 (그릇 위에 말렛이 얹혀 있지 않게)
-                func onBowl(_ x: SIMD3<Float>) -> Bool { simd_length(SIMD2<Float>(x.x, x.z)) < 0.11 && x.y < Self.lift + 0.12 }
-                if onBowl(E) || onBowl(H) || onBowl((E + H) / 2) { tidy = 0; tidyFrom = mallet.transform }
+                // (실제로 그릇·방석에 닿아 걸쳐 있을 때만 — 0.5.57은 곁에 누워 있어도 옮겨서, 옮기는 길에 그릇을 뚫고 지나갔음)
+                func onBowl(_ x: SIMD3<Float>, _ r: Float) -> Bool { Self.bowlDist(x).0 < r + 0.004 }
+                if onBowl(E, Self.stickR) || onBowl(H, Self.headR) || onBowl((E + H) / 2, Self.stickR) { tidy = 0; tidyFrom = mallet.transform }
             }
             place()
             if sing > 0 { sing = max(0, sing - dt * 0.6); updateSing() }
         } else if tidy < 1 {
-            tidy = min(1, tidy + dt / 0.6)
+            tidy = min(1, tidy + dt / 0.8)
             let k = tidy * tidy * (3 - 2 * tidy)
+            // 그릇 위로 들어 올렸다가(그릇 높이 + 12cm) 제자리에 내려놓음 — 곧게 옮기면 그릇을 뚫고 지나감
+            let lift = sin(k * .pi) * max(0, Self.lift + 0.12 - min(tidyFrom.translation.y, rest.translation.y))
             mallet.transform = Transform(scale: .one, rotation: simd_slerp(tidyFrom.rotation, rest.rotation, k),
-                                         translation: tidyFrom.translation + (rest.translation - tidyFrom.translation) * k)
+                                         translation: tidyFrom.translation + (rest.translation - tidyFrom.translation) * k + SIMD3<Float>(0, lift, 0))
         } else if sing > 0 {
             sing = max(0, sing - dt * 0.6); updateSing()
         }
@@ -310,6 +342,15 @@ final class SingingBowl {
 
     /// 두 점으로 말렛 엔티티를 놓음 (자루 끝이 원점, 축 +x 가 머리 쪽)
     private func place() {
+        func ok(_ v: SIMD3<Float>) -> Bool { v.x.isFinite && v.y.isFinite && v.z.isFinite && simd_length(v) < 50 }
+        guard ok(E), ok(H), ok(G), ok(Ev), ok(Hv), simd_distance(E, H) > 0.05 else {
+            // 계산이 망가졌으면(0으로 나눔 등) 제자리로 — 엔티티 자리에 NaN 이 들어가면 앱이 강제 종료될 수 있음
+            E = rest.translation; H = rest.translation + rest.rotation.act(SIMD3<Float>(Self.headAt, 0, 0))
+            Ev = .zero; Hv = .zero; Gv = .zero; G = E
+            held = false; tgtG = nil; sleeping = true
+            mallet.transform = rest
+            return
+        }
         let d = H - E
         let ax = simd_length(d) > 1e-5 ? d / simd_length(d) : SIMD3<Float>(1, 0, 0)
         mallet.transform = Transform(scale: .one, rotation: simd_quatf(from: SIMD3<Float>(1, 0, 0), to: ax), translation: E)
@@ -331,8 +372,45 @@ final class SingingBowl {
     static func bowlDist(_ x: SIMD3<Float>) -> (Float, SIMD3<Float>) {
         let rxz = simd_length(SIMD2<Float>(x.x, x.z))
         let radial = rxz > 1e-4 ? SIMD3<Float>(x.x / rxz, 0, x.z / rxz) : SIMD3<Float>(1, 0, 0)
-        let (sd, nrm) = sdProfile(SIMD2<Float>(rxz, x.y - lift))
-        return (sd, simd_normalize(radial * nrm.x + SIMD3<Float>(0, nrm.y, 0)))
+        let (sd, nrm) = sdSolid(SIMD2<Float>(rxz, x.y - lift))
+        var best = sd
+        var n3 = radial * nrm.x + SIMD3<Float>(0, nrm.y, 0)
+        // 방석 고리
+        let q = SIMD2<Float>(rxz - cushionR, x.y - cushionY)
+        let ql = simd_length(q)
+        let dc = ql - cushionT
+        if dc < best {
+            best = dc
+            n3 = ql > 1e-5 ? radial * (q.x / ql) + SIMD3<Float>(0, q.y / ql, 0) : SIMD3<Float>(0, 1, 0)
+        }
+        let l = simd_length(n3)
+        return (best, l > 1e-5 ? n3 / l : SIMD3<Float>(0, 1, 0))
+    }
+
+    /// 꽉 찬 단면(가운데 축까지 닫힘)까지 부호 있는 거리 — 가운데 축 선은 겉면이 아니므로 거리에서 뺌
+    static func sdSolid(_ p: SIMD2<Float>) -> (Float, SIMD2<Float>) {
+        let poly = solid + [solid[0]]
+        var best: Float = .infinity
+        var dir = SIMD2<Float>(0, 1)
+        var inside = false
+        for i in 0..<(poly.count - 1) {
+            let a = poly[i], b = poly[i + 1]
+            let ab = b - a
+            if (a.y > p.y) != (b.y > p.y) {
+                let x = a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+                if p.x < x { inside.toggle() }
+            }
+            if a.x == 0 && b.x == 0 { continue }                     // 가운데 축
+            let tt = max(0, min(1, simd_dot(p - a, ab) / max(1e-9, simd_length_squared(ab))))
+            let cpt = a + ab * tt
+            let d = simd_distance(p, cpt)
+            if d < best {
+                best = d
+                dir = d > 1e-6 ? (p - cpt) / d : SIMD2<Float>(-ab.y, ab.x) / max(1e-6, simd_length(ab))
+            }
+        }
+        if inside { return (-best, -dir) }
+        return (best, dir)
     }
 
     private func strike(_ speed: Float) {

@@ -110,6 +110,10 @@ private struct ExploreHud: View {
                     }
                 }
                 .font(.body)
+                // 성능 (메뉴를 열었을 때만 작게): 화면 갱신 수와 앱 계산 시간·나눔 — 두 겹 보임(45/초)의 원인을 재서 찾기 위함
+                if let pl = s.perfLine {
+                    Text(pl).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
+                }
             }
         }
         .padding(.horizontal, 20)
@@ -267,6 +271,7 @@ final class ExploreSession {
     var hudMenu = false             // 싱글탭으로 띄운 메뉴판 (아니면 알림판)
     var docent: DocentState?        // 지금 펼친 그림 설명
     var starPick: Constellation?    // 지금 펼친 별자리 정보판
+    var perfLine: String?           // 메뉴판 맨 아래 성능 한 줄 (2초마다)
 
     let root = Entity()
     @ObservationIgnored var updateSub: EventSubscription?
@@ -428,6 +433,12 @@ final class ExploreSession {
     @ObservationIgnored private var fade: Float = 0
     @ObservationIgnored private var appliedFade: Float = -1
     @ObservationIgnored private var t: Float = 0
+    /// 성능 재기: 2초 동안 화면 갱신 수·앱 계산 시간(전체, 부분별)
+    @ObservationIgnored private var perfN = 0
+    @ObservationIgnored private var perfT: Float = 0
+    @ObservationIgnored private var perfAcc: [String: Double] = [:]
+    @ObservationIgnored private var perfMax: Double = 0
+    private func perf(_ k: String, _ t0: CFTimeInterval) { perfAcc[k, default: 0] += CACurrentMediaTime() - t0 }
     @ObservationIgnored private var buildTimer: Float = 0
     @ObservationIgnored private var nextEvent: Float = 6
     @ObservationIgnored private var nextThunder: Float = 8
@@ -1363,6 +1374,22 @@ final class ExploreSession {
 
     // MARK: 매 프레임
     func tick(_ dt: Float) {
+        let tick0 = CACurrentMediaTime()
+        defer {
+            let el = CACurrentMediaTime() - tick0
+            perfAcc["all", default: 0] += el
+            perfMax = max(perfMax, el)
+            perfN += 1
+            perfT += dt
+            if perfT >= 2 {
+                if hudMenu {
+                    let n = Double(max(1, perfN))
+                    func ms(_ k: String) -> String { String(format: "%.1f", (perfAcc[k] ?? 0) / n * 1000) }
+                    perfLine = "화면 갱신 \(Int((Float(perfN) / perfT).rounded()))/초 · 앱 \(ms("all"))ms(최대 \(String(format: "%.0f", perfMax * 1000))) · 문 \(ms("door")) · 그물 \(ms("mesh")) · 가구 \(ms("vox")) · 세계 \(ms("world")) · 블랭키씨 \(ms("blanky")) · 소품 \(ms("prop"))"
+                } else if perfLine != nil { perfLine = nil }
+                perfN = 0; perfT = 0; perfAcc = [:]; perfMax = 0
+            }
+        }
         t += dt
         guard let w = world, w.state == .running,
               let dev = w.queryDeviceAnchor(atTimestamp: CACurrentMediaTime()) else { return }
@@ -1427,14 +1454,20 @@ final class ExploreSession {
             bodyDoors = L.doors.indices.filter { L.doors[$0].inside(pb) }      // 문 자리 안 (닫힌 문 앞에선 켜지 않음 — 문짝 판 너머로 옆방이 비치지 않게)
             bodyNearDoors = L.doors.indices.filter { L.doors[$0].zone(pb, margin: 0.35, side: 0.1) }      // 문간 35cm 안 (눈은 몸보다 앞서 문간에 들어감)
             outsideT = (r == 0 && !atDoor) ? outsideT + dt : 0          // 문 자리를 지나는 동안은 '방 밖'으로 치지 않음 (현실이 비치지 않게)
+            let td = CACurrentMediaTime()
             handDoors(L, fit)
             updateDoors(dt, hs, bs, fit.dirToSaved(fwd), L)
+            perf("door", td)
             floorTimer += dt
             if floorTimer > 0.5 { floorTimer = 0; updateFloor(L) }
             buildTimer += dt
+            let tm = CACurrentMediaTime()
             if buildTimer > 0.05 { buildTimer = 0; buildSome(fit, I) }
+            perf("mesh", tm)
         }
+        let tv = CACurrentMediaTime()
         vox?.tick(now: t)
+        perf("vox", tv)
         if fade > 0.95 && vox?.revealed == false { vox?.revealed = true }
         voxSaveT += dt
         if voxSaveT > 20 { voxSaveT = 0; saveVox() }
@@ -1527,7 +1560,9 @@ final class ExploreSession {
         let hostNow = worlds[current]?.hostId ?? current
         let vSaved = fit.map { $0.toSaved(head) }
         BlankyFigure.viewer = vSaved
+        let tw = CACurrentMediaTime()
         for (id, wld) in worlds { wld.viewer = vSaved; wld.tick(dt, active: id == current || id == hostNow) }
+        perf("world", tw)
         soundTick(dt)
         placeHud(dt)
         placeFurnPanel(dt)
@@ -1538,8 +1573,12 @@ final class ExploreSession {
         campTick(dt)
         catTick(dt)
         dogTick(dt)
+        let tb = CACurrentMediaTime()
         blankyTick(dt)
+        perf("blanky", tb)
+        let tp = CACurrentMediaTime()
         bowlTick(dt)
+        perf("prop", tp)
         themeFeatures(dt)
     }
 
