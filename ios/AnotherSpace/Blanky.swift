@@ -602,7 +602,17 @@ final class BlankyFigure {
         return holder
     }
 
+    /// 내 눈 자리(저장 좌표) — 멀리 있는 블랭키씨는 자세를 덜 자주 다시 계산 (한 명마다 1만 5천 점을 매 화면 휘어 앱 계산을 많이 먹음)
+    static var viewer: SIMD3<Float>?
+    private var applyN = 0
     func apply(_ p: Pose) {
+        // 6m 밖은 2화면에 한 번, 12m 밖은 3화면에 한 번 (자리 옮김은 부르는 쪽이 매 화면 — 몸 전체가 같이 늦으니 이음새는 생기지 않음)
+        if let v = Self.viewer {
+            let d = simd_distance(SIMD2<Float>(root.position.x, root.position.z), SIMD2<Float>(v.x, v.z))
+            let every = d > 12 ? 3 : (d > 6 ? 2 : 1)
+            applyN += 1
+            if applyN > 1 && applyN % every != 0 { return }            // 처음 한 번은 꼭 (움직이지 않는 세계의 앉은 자세 등)
+        }
         pelvis.position = SIMD3<Float>(p.sway.x, BlankyMesh.hipY + p.lift, p.sway.y)
         pelvis.orientation = BK.ry(p.pelvisYaw) * BK.rz(p.pelvisRoll)
         let sq = BK.ry(p.twist + 0.4 * p.headYaw) * BK.rx(p.lean + 0.5 * p.headPitch) * BK.rz(p.side + 0.5 * p.headRoll)
@@ -781,6 +791,7 @@ final class BlankyCrowd {
         var seat: Float = 0, foot: Float = 0
         var lookDown = false
         var blockT: Float = 0              // 다른 블랭키씨에 막혀 기다린 시간
+        var avoid: SIMD3<Float>?           // 막았던 블랭키씨 자리 (다음 길은 그 반대쪽으로)
         init(_ f: BlankyFigure, _ k: Kind, at p: SIMD3<Float>, yaw y: Float, speed s: Float, t t0: Float, wait w: Float) {
             fig = f; kind = k; pos = p; yaw = y; speed = s; t = t0; wait = w
         }
@@ -952,6 +963,7 @@ final class BlankyCrowd {
                 let a = Float.random(in: -Float.pi...Float.pi, using: &g)
                 let p = SIMD3<Float>(env.center.x + cos(a) * r, env.ground, env.center.z + sin(a) * r)
                 guard env.free(p, margin) else { continue }
+                guard !agents.contains(where: { simd_distance($0.pos, p) < 3 }) else { continue }      // 서로 3m 넘게 떨어져 시작
                 if let ag = add(.beach, at: p, yaw: 0, speed: Float.random(in: 0.3...0.42, using: &g)) {
                     ag.dir = Bool.random(using: &g) ? 1 : -1
                     ag.yaw = yawTo(SIMD3<Float>(-sin(a), 0, cos(a)) * ag.dir)
@@ -1092,18 +1104,25 @@ final class BlankyCrowd {
                     let np = a.pos + (w - a.pos) * (stepLen / d)
                     // 다른 블랭키씨와 서로 통과하지 않게: 다음 걸음이 누군가의 70cm 안으로 더 다가가면 서서 기다림(상대가 지나가면 감).
                     // 상대가 앉아 있거나 서 있어 1.5초 넘게 막히면 다른 곳으로 (0.5.52까지 서로 몸을 뚫고 지나감)
-                    let near = agents.contains { b in
+                    // 앞(가는 쪽 ±70°)에 있는 블랭키씨만 막는 것으로 침 — 옆·뒤에 있는 이까지 치면 나란히 선 셋이 서로를 기다리며
+                    // 몇 분이고 못 움직였음(0.5.54). 막히면 1.2초 기다렸다가, 물가 거닐기는 돌아서 반대쪽으로, 그 밖은 막은 이의 반대쪽으로 새 길
+                    let mv = SIMD2<Float>(np.x - a.pos.x, np.z - a.pos.z)
+                    let blocker = agents.first { b in
                         guard b !== a, !b.hidden else { return false }
-                        let dn = simd_distance(SIMD2<Float>(np.x, np.z), SIMD2<Float>(b.pos.x, b.pos.z))
-                        let d0 = simd_distance(SIMD2<Float>(a.pos.x, a.pos.z), SIMD2<Float>(b.pos.x, b.pos.z))
-                        return dn < 0.7 && dn < d0
+                        let ab = SIMD2<Float>(b.pos.x - a.pos.x, b.pos.z - a.pos.z)
+                        let d0 = simd_length(ab)
+                        guard d0 < 0.9, d0 > 1e-3, simd_length(mv) > 1e-5 else { return false }
+                        return simd_dot(simd_normalize(mv), ab / d0) > 0.34
                     }
-                    if near {
+                    let near = blocker != nil
+                    if let bk = blocker {
                         a.blockT += dt
-                        if a.blockT > 1.5 {
+                        if a.blockT > 1.2 {
                             a.blockT = 0
                             a.path = []
-                            a.wait = Float.random(in: 0.5...2, using: &g)
+                            a.avoid = bk.pos
+                            if case .beach = a.kind { a.dir = -a.dir }
+                            a.wait = Float.random(in: 0.2...0.8, using: &g)
                         }
                     } else {
                         a.blockT = 0
@@ -1168,7 +1187,8 @@ final class BlankyCrowd {
         case .wander(let d):
             for _ in 0..<8 {
                 guard let q = spot(d, r: margin), simd_distance(q, a.pos) > 2.5, simd_distance(q, a.pos) < 16 else { continue }
-                if let r = route(a.pos, q) { a.path = r; return }
+                if let av = a.avoid, simd_dot(q - a.pos, av - a.pos) > 0 { continue }       // 막았던 이 쪽으로는 가지 않음
+                if let r = route(a.pos, q) { a.path = r; a.avoid = nil; return }
             }
             a.wait = 4
         case .beach:

@@ -134,6 +134,13 @@ final class SingingBowl {
         fw.y = 0
         fw = simd_length(fw) > 0.01 ? simd_normalize(fw) : SIMD3<Float>(0, 0, -1)
         let ax = simd_normalize(SIMD3<Float>(0, -0.58, 0) + fw * 0.48 - right * side * 0.42)
+        holdAxis(grip: grip, axis: ax, dt: dt)
+    }
+
+    /// 손으로 바로 쥐고 있음 (손 추적): grip 손바닥 가운데, axis 말렛이 뻗는 쪽 — 매 화면 손을 그대로 따름 (어긋나지 않게)
+    func holdAxis(grip: SIMD3<Float>, axis: SIMD3<Float>, dt: Float) {
+        if !held { held = true; falling = false; lastWant = nil; touching = false; holdQ = nil }
+        let ax = simd_length(axis) > 0.01 ? simd_normalize(axis) : SIMD3<Float>(0, -1, 0)
         let qWant = simd_quatf(from: SIMD3<Float>(1, 0, 0), to: ax)
         let q = holdQ.map { simd_slerp($0, qWant, min(1, dt * 12)) } ?? qWant
         holdQ = q
@@ -145,7 +152,8 @@ final class SingingBowl {
         // 지난 자리에서 바라는 자리까지 4mm씩 나눠 옮기며 닿으면 겉에서 멈춤
         let from = mallet.transform
         let move = base - from.translation
-        let n = max(1, min(40, Int((simd_length(move) / 0.004).rounded(.up))))
+        // 빠르게 휘둘러도 손을 놓치지 않게 한 화면 60cm까지 나눠 옮김 (0.5.54는 16cm에서 끊겨 빠르게 움직일수록 손과 점점 어긋났음)
+        let n = max(1, min(150, Int((simd_length(move) / 0.004).rounded(.up))))
         var cur = from.translation
         var hitN: SIMD3<Float>? = nil
         var hitGap: Float = 1

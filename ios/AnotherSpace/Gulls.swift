@@ -40,6 +40,7 @@ final class BeachGulls {
         var headYaw: Float = 0, headWant: Float = 0
         var walkTo: SIMD3<Float>?
         var phase: Float = 0
+        var callT: Float = Float.random(in: 3...12)
     }
     private var gulls: [Gull] = []
     private let env: Env
@@ -213,6 +214,7 @@ final class BeachGulls {
             if others.contains(where: { simd_distance(SIMD2<Float>($0.x, $0.z), SIMD2<Float>(g.p.x, g.p.z)) < 2 }) { scared = true }
             if g.timer <= 0 || scared {
                 g.state = .takeoff
+                if scared || Bool.random() { g.callT = 0.15 }                // 놀라 날아오르며 울음
                 var out = g.p - env.center; out.y = 0
                 out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD3<Float>(1, 0, 0)
                 g.entry = g.p + out * 6 + SIMD3<Float>(0, 4, 0)            // 바깥(물 쪽) 위로 날아오름
@@ -240,17 +242,31 @@ final class BeachGulls {
             g.bank *= max(0, 1 - dt * 4)
             g.pitch += (0.2 - g.pitch) * min(1, dt * 4)                        // 서면 가슴을 들고 꼬리를 내림 (사진처럼)
         }
-        g.e.position = g.p
-        g.e.orientation = simd_quatf(angle: g.yaw, axis: [0, 1, 0]) * simd_quatf(angle: g.pitch, axis: [1, 0, 0]) * simd_quatf(angle: g.bank, axis: [0, 0, 1])
+        // 자리·몸 방향은 RealityKit이 화면마다 이어 그리게 한 화면 앞 자리로 옮김(move) — 앱 갱신(45번/초 안팎)마다 툭툭 옮기면
+        // 화면(90번/초)이 같은 자리를 두 번씩 그려 빠르게 나는 새가 두 겹으로 보였음 (먼 새 무리와 같은 까닭, 기준서 5-0)
+        let lead = TimeInterval(max(1.0 / 90, min(1.0 / 30, dt)))
+        let q = simd_quatf(angle: g.yaw, axis: [0, 1, 0]) * simd_quatf(angle: g.pitch, axis: [1, 0, 0]) * simd_quatf(angle: g.bank, axis: [0, 0, 1])
+        g.e.move(to: Transform(scale: .one, rotation: q, translation: g.p + g.v * Float(lead)), relativeTo: g.e.parent, duration: lead, timingFunction: .linear)
+        // 울음: 날 때 가끔(5~18초), 날아오를 때 놀라서, 서 있을 땐 드물게. 들리되 거슬리지 않게 (그 자리에서, 멀수록 작게)
+        g.callT -= dt
+        if g.callT <= 0 {
+            g.callT = flying ? Float.random(in: 5...18) : Float.random(in: 20...45)
+            if let n = Sfx.pick(["gull_call1", "gull_call2", "gull_call3", "gull_call4"]) {
+                Sfx.play(n, in: root, at: g.p, gain: flying ? -9 : -13, life: 3, rolloff: 0.7, speed: Double(Float.random(in: 0.94...1.06)))
+            }
+        }
         // 날개: 날 때 펴서 퍼덕임, 서면 접음. 다리는 내려앉을 때·서 있을 때만
         g.wingsUp.isEnabled = flying
         g.folded.isEnabled = !flying
         g.legs.isEnabled = g.state == .stand || g.state == .land && simd_distance(g.p, g.spot) < 2.5
         if flying {
             g.flapPh += dt * (g.flapAmp > 0.1 ? 11 : 2)
-            let a = g.flapAmp * sin(g.flapPh) + 0.1
-            g.wingR.orientation = simd_quatf(angle: a, axis: [0, 0, 1])
-            g.wingL.orientation = simd_quatf(angle: -a, axis: [0, 0, 1])
+            // 날갯짓도 한 화면 앞 각도로 이어 그리게
+            let a = g.flapAmp * sin(g.flapPh + dt * (g.flapAmp > 0.1 ? 11 : 2)) + 0.1
+            for (w, s) in [(g.wingR, Float(1)), (g.wingL, Float(-1))] {
+                w.move(to: Transform(scale: w.scale, rotation: simd_quatf(angle: s * a, axis: [0, 0, 1]), translation: w.position),
+                       relativeTo: w.parent, duration: lead, timingFunction: .linear)
+            }
         }
         g.head.orientation = simd_quatf(angle: flying ? 0 : g.headYaw, axis: [0, 1, 0]) * simd_quatf(angle: flying ? 0 : -g.pitch, axis: [1, 0, 0])
         g.legs.orientation = simd_quatf(angle: -g.pitch, axis: [1, 0, 0])            // 다리는 곧게 아래로

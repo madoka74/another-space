@@ -392,6 +392,10 @@ final class JellySea {
                     j.target = j.pos + SIMD3<Float>(away.x, away.y * 0.4, away.z) * 1.1
                     j.retarget = 6
                     j.startle = 1.2
+                    // 톡 건드린 소리: 말랑한 것이 움찔하는 낮은 '뽀록' + 물살 (해파리 자리에서, 조용히)
+                    if let n = Sfx.pick(["jelly_touch1", "jelly_touch2", "jelly_touch3"]), let par = j.e.parent {
+                        Sfx.play(n, in: par, at: j.pos, gain: -8, life: 1.5, speed: Double(1.15 - min(0.4, j.size)))
+                    }
                     break
                 }
             }

@@ -461,6 +461,8 @@ final class ExploreSession {
     @ObservationIgnored private var bowl: SingingBowl?
     @ObservationIgnored private var bowlTry: Float = 0
     @ObservationIgnored private var malletT: Float = 0
+    @ObservationIgnored private var malletHand: Int?            // 말렛을 바로 쥔 손 (0 왼손, 1 오른손)
+    @ObservationIgnored private var malletFar = false           // 멀리서 집기 손짓으로 집음 (손짓 위치를 따름)
     @ObservationIgnored private var blankySeats: (room: Int, at: Float, list: [(SIMD2<Float>, SIMD2<Float>, Float)]) = (0, -100, [])
     @ObservationIgnored private var stillT: Float = 0
     @ObservationIgnored private var handPts: [SIMD3<Float>] = []        // 손바닥 가운데 (저장 좌표)
@@ -928,8 +930,35 @@ final class ExploreSession {
             rt.y = 0
             rt = simd_length(rt) > 0.01 ? simd_normalize(rt) : SIMD3<Float>(1, 0, 0)
             let side: Float = pinchClosed[0] && !pinchClosed[1] ? -1 : 1          // 집은 손 (왼손만 집고 있으면 왼손)
-            b.hold(grip: sp, eye: f.toSaved(head), right: f.dirToSaved(rt), side: side, dt: dt)
+            // 손을 뻗어 말렛을 바로 쥐었으면(손바닥이 집은 자리 20cm 안) 그 손을 매 화면 그대로 따름 — 집기 손짓의 위치 대신
+            if malletHand == nil && !malletFar { malletHand = handPose(near: p).map { $0.0 }; malletFar = malletHand == nil }
+            if malletHand == nil {
+                b.hold(grip: sp, eye: f.toSaved(head), right: f.dirToSaved(rt), side: side, dt: dt)
+            }
         }
+    }
+
+    /// 집은 자리 20cm 안에 손바닥이 있는 손: (손 번호, 쥔 자리, 말렛이 뻗는 쪽 — 망치 쥐듯 엄지 쪽으로, 손등 쪽으로 조금)
+    private func handPose(near wp: SIMD3<Float>?, hand: Int? = nil) -> (Int, SIMD3<Float>, SIMD3<Float>)? {
+        guard let hp = hands, hp.state == .running else { return nil }
+        var best: (Float, Int, SIMD3<Float>, SIMD3<Float>)? = nil
+        for (k, a) in [hp.latestAnchors.leftHand, hp.latestAnchors.rightHand].enumerated() {
+            if let h = hand, h != k { continue }
+            guard let a, a.isTracked, let sk = a.handSkeleton else { continue }
+            func jp(_ n: HandSkeleton.JointName) -> SIMD3<Float>? {
+                let j = sk.joint(n)
+                guard j.isTracked else { return nil }
+                return simd_make_float3((a.originFromAnchorTransform * j.anchorFromJointTransform).columns.3)
+            }
+            guard let w = jp(.wrist), let m = jp(.middleFingerKnuckle), let i = jp(.indexFingerKnuckle), let l = jp(.littleFingerKnuckle) else { continue }
+            let palm = (m + i + l) / 3 * 0.7 + w * 0.3
+            let dd = wp.map { simd_distance(palm, $0) } ?? 0
+            guard wp == nil || dd < 0.2, best == nil || dd < best!.0 else { continue }
+            let across = simd_length(i - l) > 1e-3 ? simd_normalize(i - l) : SIMD3<Float>(1, 0, 0)
+            let fwdH = simd_length(m - w) > 1e-3 ? simd_normalize(m - w) : SIMD3<Float>(0, 0, -1)
+            best = (dd, k, palm, simd_normalize(across * 0.85 + fwdH * 0.5))
+        }
+        return best.map { ($0.1, $0.2, $0.3) }
     }
 
     func dropToy(_ e: Entity) {
@@ -941,7 +970,7 @@ final class ExploreSession {
         }
         toyTrail.removeAll()
         if e.name == "catball" { cat?.releaseBall(vel: v) } else if e.name == "dogstick" { dog?.releaseStick(vel: v) }
-        else if e.name == "bowlmallet" { bowl?.release() }
+        else if e.name == "bowlmallet" { bowl?.release(); malletHand = nil; malletFar = false }
     }
 
     private func faceDocent(_ card: Entity) {
@@ -1497,6 +1526,7 @@ final class ExploreSession {
         // 움직임 계산은 지금 방과, 지금 방이 빌려 쓰는 하늘 세계의 대표 방만 (같은 테마 방 전체를 매 프레임 돌리지 않게)
         let hostNow = worlds[current]?.hostId ?? current
         let vSaved = fit.map { $0.toSaved(head) }
+        BlankyFigure.viewer = vSaved
         for (id, wld) in worlds { wld.viewer = vSaved; wld.tick(dt, active: id == current || id == hostNow) }
         soundTick(dt)
         placeHud(dt)
@@ -1747,7 +1777,14 @@ final class ExploreSession {
             bowl = nil
         }
         guard want else { return }
-        if let b = bowl { b.tick(dt); return }
+        if let b = bowl {
+            // 바로 쥔 말렛: 손 추적을 매 화면 따름 (집기 손짓 바뀜을 기다리지 않음)
+            if let hi = malletHand, let f = fit, let (_, gp, ax) = handPose(near: nil, hand: hi) {
+                b.holdAxis(grip: f.toSaved(gp), axis: f.dirToSaved(ax), dt: dt)
+            }
+            b.tick(dt)
+            return
+        }
         bowlTry -= dt
         guard bowlTry <= 0, let v = vox, let f = fit else { return }
         bowlTry = 3

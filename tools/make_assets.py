@@ -2087,6 +2087,36 @@ def misc_sounds(r):
             _place(buf, _bell(r.uniform(2400, 3400), 0.5, 14, partials=((1, 1), (2.32, 0.5), (4.1, 0.25))), k * r.uniform(0.08, 0.2))
         save_wav(f'cup_clink{i}', buf, -24)
     singing_bowl(r)
+    gull_calls(r)
+    jelly_touch(r)
+
+
+def gull_calls(r):
+    """검은머리갈매기 울음 (실제 녹음을 못 받았을 때 쓰는 대신 소리): 높고 거친 '끼야ㅡ' — 1.5kHz 안팎에서 내려가는 기본음에
+    배음이 짙고(거친 목소리), 30Hz 안팎으로 떨림. 넷 (길이·높이·꺾임이 조금씩 다르게)"""
+    for i in range(1, 5):
+        dur = r.uniform(0.32, 0.55)
+        t = _t(dur)
+        f0 = np.interp(t / dur, [0, 0.18, 0.6, 1], [1.2, 1.65, 1.35, 1.05]) * 1000 * r.uniform(0.92, 1.08)
+        ph = 2 * np.pi * np.cumsum(f0) / SR
+        x = sum((0.9 ** k) * np.sin(k * ph + r.uniform(0, 6)) for k in range(1, 7))
+        x *= 0.7 + 0.3 * np.sin(2 * np.pi * r.uniform(24, 34) * t)
+        env = np.interp(t, [0, 0.025, dur * 0.55, dur], [0, 1, 0.75, 0])
+        n = r.standard_normal(len(t))
+        breath = (n - _lowpass(n, 1800)) * 0.12
+        save_wav(f'gull_call{i}', (x + breath) * env, -10)
+
+
+def jelly_touch(r):
+    """해파리를 톡 건드렸을 때: 물속에서 말랑한 것이 움찔하는 낮은 '뽀록' + 물살이 밀려나는 짧은 '슉' (조용히). 셋"""
+    for i in range(1, 4):
+        dur = 0.42
+        t = _t(dur)
+        f = np.interp(t, [0, 0.1, dur], [170, 330, 300]) * r.uniform(0.9, 1.1)
+        blob = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 18)
+        n = r.standard_normal(len(t))
+        swish = _lowpass(n, 700) * np.interp(t, [0, 0.04, 0.2, dur], [0, 0.5, 0.15, 0])
+        save_wav(f'jelly_touch{i}', blob + swish, -14)
 
 
 def singing_bowl(r):
@@ -2655,7 +2685,8 @@ REAL_SFX = (
        ('splash3', 690, 'event', 4, 0.7, -5), ('splash4', 690, 'event', 6, 0.7, -5),
        ('stream_loop', 823, 'loop', 0, 12.0, -18), ('fall_loop', 507, 'loop', 0, 12.0, -16),
        ('fire_loop', 30, 'loop', 0, 14.0, -12),
-       ('plane_pass', 3005, 'whole', 0, 14.0, -6), ('plane_pass2', 2478, 'whole', 0, 16.0, -6)])
+       ('plane_pass', 3005, 'whole', 0, 14.0, -6), ('plane_pass2', 2478, 'whole', 0, 16.0, -6)]
+    + [(f'gull_call{i + 1}', 2573, 'calls', i, 1.1, -9) for i in range(4)])          # 항구의 갈매기 (CC0)
 
 
 def _decode(path):
@@ -2735,6 +2766,20 @@ def real_sfx():
             continue
         x = x - np.mean(x)
         x = x - _lowpass(x, 60)                                      # 바람·손잡이 웅웅거림 빼기
+        if mode == 'calls':
+            # 항구 녹음에서 갈매기 울음만: 900Hz 아래(물결·배 소리)를 덜어 내고 가장 센 울음 덩어리부터 pick 번째
+            hx = x - _lowpass(x, 900)
+            ev = sorted(_events(hx), key=lambda e: -e[2] / max(1, e[1] - e[0]))
+            if len(ev) <= int(pick):
+                continue
+            a, b, _ = ev[int(pick)]
+            a = max(0, a - int(SR * 0.02)); b = min(len(hx), b + int(SR * 0.1), a + int(SR * maxlen))
+            seg = hx[a:b].copy()
+            fi = int(SR * 0.006); fo = min(int(SR * 0.08), len(seg) // 4)
+            seg[:fi] *= np.linspace(0, 1, fi); seg[-fo:] *= np.linspace(1, 0, fo)
+            save_wav(name, seg, db)
+            done += 1
+            continue
         if mode == 'loop':
             L = int(SR * maxlen)
             if len(x) > L + SR:
