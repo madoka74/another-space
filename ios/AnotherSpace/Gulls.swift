@@ -255,13 +255,13 @@ final class BeachGulls {
             g.yaw += dy * min(1, dt * 4)
             g.bank += (max(-0.6, min(0.6, -dy * 2)) - g.bank) * min(1, dt * 3)
             let climb = atan2(g.v.y, max(0.3, simd_length(SIMD2<Float>(g.v.x, g.v.z))))
-            var want = max(-0.35, min(0.45, climb * 0.6))
+            var wantP: Float = max(-0.35, min(0.45, climb * 0.6))
             if g.state == .land {
                 // 멈출 때 몸을 세움 (가까울수록 더)
                 let d = simd_length(g.spot + SIMD3<Float>(0, 0.115, 0) - g.p)
-                if d < 2 { want = 0.15 + 0.5 * (1 - d / 2) }
+                if d < 2 { wantP = 0.15 + 0.5 * (1 - d / 2) }
             }
-            g.pitch += (want - g.pitch) * min(1, dt * 3)
+            g.pitch += (wantP - g.pitch) * min(1, dt * 3)
         } else if g.state == .land {
             g.pitch += (0.6 - g.pitch) * min(1, dt * 3)
         } else {
