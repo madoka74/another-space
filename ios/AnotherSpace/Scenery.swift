@@ -266,8 +266,9 @@ final class Scenery {
             f.center = big ? center : flock
             f.radius = big ? R + 30 + Float(i) * 12 + Float.random(in: 0...6, using: &g) : 8 + Float(i) * 3 + Float.random(in: 0...1.5, using: &g)
             f.height = floorY + (big ? 30 + Float(i) * 6 + Float.random(in: 0...3, using: &g) : 11 + Float(i) * 2.5 + Float.random(in: 0...1, using: &g))
-            f.speed = big ? Float.random(in: 3.5...5, using: &g) : Float.random(in: 4...6.5, using: &g)
-            f.flap = big ? 2.5 : Float.random(in: 8...12, using: &g)
+            // 천천히 (화면이 초당 45번만 바뀌어도 두 겹으로 보이지 않게 한 장면 사이 움직임을 작게 — 빠른 날갯짓도 줄임)
+            f.speed = big ? Float.random(in: 2.4...3.2, using: &g) : Float.random(in: 2.6...3.6, using: &g)
+            f.flap = big ? 1.8 : Float.random(in: 5...6.5, using: &g)
             f.ang = Float(i) / Float(n) * 2 * .pi + Float.random(in: 0...0.6, using: &g)
             f.phase = Float.random(in: 0...6, using: &g)
             f.dir = flockDir
@@ -1464,7 +1465,7 @@ final class Scenery {
             // 날갯짓 (가끔 미끄러지듯 쉼) — 날개도 매 화면 앱이 직접 돌리지 않고 되풀이 움직임(애니메이션)을 RealityKit에 맡김.
             // 앱 갱신이 화면 주사율보다 느리면 초당 8~12번 퍼덕이는 날개가 띄엄띄엄 그려져 새가 흐릿하게(초점이 안 맞는 것처럼) 보였음.
             // 앱은 쉼↔날갯짓이 바뀔 때만 손댐
-            let glide = sin(t * 0.5 + f.phase) > 0.6
+            let glide = sin(t * 0.3 + f.phase) > -0.1                    // 반 넘게 미끄러지듯 (날갯짓은 두 겹으로 잘 보임)
             if f.gliding != glide && f.wings.count == 2 {
                 f.gliding = glide
                 for (k, w) in f.wings.enumerated() {
@@ -1473,8 +1474,8 @@ final class Scenery {
                     if glide {
                         w.orientation = simd_quatf(angle: 0.08 * sg, axis: [0, 0, 1])
                     } else {
-                        let a = Transform(scale: w.scale, rotation: simd_quatf(angle: -0.55 * sg, axis: [0, 0, 1]), translation: w.position)
-                        let b = Transform(scale: w.scale, rotation: simd_quatf(angle: 0.55 * sg, axis: [0, 0, 1]), translation: w.position)
+                        let a = Transform(scale: w.scale, rotation: simd_quatf(angle: -0.4 * sg, axis: [0, 0, 1]), translation: w.position)
+                        let b = Transform(scale: w.scale, rotation: simd_quatf(angle: 0.4 * sg, axis: [0, 0, 1]), translation: w.position)
                         let anim = FromToByAnimation<Transform>(from: a, to: b, duration: TimeInterval(Float.pi / max(1, f.flap)),
                                                                 timing: .easeInOut, bindTarget: .transform, repeatMode: .autoReverse)
                         if let res = try? AnimationResource.generate(with: anim) { w.playAnimation(res) }

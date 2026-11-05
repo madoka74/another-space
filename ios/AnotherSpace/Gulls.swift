@@ -41,6 +41,7 @@ final class BeachGulls {
         var walkTo: SIMD3<Float>?
         var phase: Float = 0
         var callT: Float = Float.random(in: 3...12)
+        var glideT: Float = 0
         var segEnd: Float = -1
     }
     private var gulls: [Gull] = []
@@ -161,9 +162,12 @@ final class BeachGulls {
         let flying = g.state != .stand
         switch g.state {
         case .fly:
-            g.orbitA += g.orbitDir * dt * 4.5 / max(4, g.orbitR)              // 4.5m/s로 천천히 돎 (가까이서 눈으로 따라가기 편하게)
-            steer(g, to: orbitPoint(g), speed: 4.5, turn: 1.6, dt)
-            g.flapAmp = sin(t * 0.4 + g.phase) > 0.3 ? 0.05 : 0.6             // 가끔 미끄러지듯
+            // 바닷바람을 타고 천천히 미끄러지듯(3m/s, 날갯짓은 가끔 느리게) — 화면이 초당 45번만 바뀌면 빠르게 지나는 것은 두 겹으로 보이므로
+            // 눈으로 따라가도 한 장면 사이 움직임이 작게 (해파리·요트가 겹쳐 보이지 않는 것과 같은 까닭)
+            g.orbitA += g.orbitDir * dt * 3.0 / max(4, g.orbitR)
+            steer(g, to: orbitPoint(g), speed: 3.0, turn: 1.2, dt)
+            g.glideT += dt
+            g.flapAmp = sin(g.glideT * 0.35 + g.phase) > -0.3 ? 0.04 : 0.45
             if g.timer <= 0 {
                 if let s = pickSpot(g) {
                     g.spot = s
@@ -174,7 +178,7 @@ final class BeachGulls {
                 } else { g.timer = 5 }
             }
         case .approach:
-            steer(g, to: g.entry, speed: 4.5, turn: 1.4, dt)
+            steer(g, to: g.entry, speed: 3.0, turn: 1.2, dt)
             g.flapAmp = 0.35
             if simd_distance(g.p, g.entry) < 1.2 { g.state = .land }
         case .land:
@@ -220,7 +224,7 @@ final class BeachGulls {
                 g.v = out * 0.5 + SIMD3<Float>(0, 1.2, 0)
             }
         case .takeoff:
-            steer(g, to: g.entry, speed: 5, turn: 1.8, dt)
+            steer(g, to: g.entry, speed: 3.2, turn: 1.5, dt)
             g.flapAmp = 0.95
             if simd_distance(g.p, g.entry) < 1 {
                 g.state = .fly
@@ -241,7 +245,7 @@ final class BeachGulls {
             g.bank *= max(0, 1 - dt * 4)
             g.pitch += (0.2 - g.pitch) * min(1, dt * 4)                        // 서면 가슴을 들고 꼬리를 내림 (사진처럼)
         }
-        if flying { g.flapPh += dt * (g.flapAmp > 0.1 ? 11 : 2) }
+        if flying { g.flapPh += dt * (g.flapAmp > 0.1 ? 6 : 1.5) }            // 날갯짓 1초에 한 번 남짓 (빠른 날갯짓도 두 겹으로 보임)
     }
 
     /// 지금 몸 자세 (세계 기준)·날개 각도

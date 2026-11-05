@@ -447,6 +447,7 @@ final class ExploreSession {
     @ObservationIgnored private var perfT: Float = 0
     @ObservationIgnored private var perfAcc: [String: Double] = [:]
     @ObservationIgnored private var perfMax: Double = 0
+    @ObservationIgnored private var stallMax: Double = 0
     @ObservationIgnored private var perfPeak: [String: Double] = [:]
     private func perf(_ k: String, _ t0: CFTimeInterval) {
         let e = CACurrentMediaTime() - t0
@@ -497,6 +498,15 @@ final class ExploreSession {
     }
 
     func start() async {
+        // 메인 스레드 멈춤 재기: 4ms마다 깨어나도록 해 두고 늦게 깨어난 만큼 = 그동안 메인 스레드가 다른 일(화면 갱신 계산 밖)로 막힌 시간.
+        // 앱 계산(tick)은 4ms인데도 무엇을 꺼도 45/초라, tick 밖에서 메인 스레드를 잡는 것이 있는지 봄
+        Task { [weak self] in
+            while let me = self, !me.ended {
+                let t0 = CACurrentMediaTime()
+                try? await Task.sleep(nanoseconds: 4_000_000)
+                me.stallMax = max(me.stallMax, CACurrentMediaTime() - t0 - 0.004)
+            }
+        }
         guard let d = SpaceStore.load(spaceId), !d.rec.rooms.isEmpty, !d.shapes.isEmpty else {
             message = "공간을 불러오지 못했어요. 메인 창에서 방 구성을 확인해 주세요."
             return
@@ -1427,9 +1437,9 @@ final class ExploreSession {
                     let names = ["door": "문", "mesh": "그물", "vox": "가구", "world": "세계", "blanky": "블랭키씨", "prop": "소품"]
                     let pk = perfPeak.max { $0.value < $1.value }
                     let peak = pk.map { " \(names[$0.key] ?? $0.key) \(String(format: "%.0f", $0.value * 1000))" } ?? ""
-                    perfLine = "화면 갱신 \(Int((Float(perfN) / perfT).rounded()))/초 · 앱 \(ms("all"))ms(최대 \(String(format: "%.0f", perfMax * 1000))\(peak)) · 문 \(ms("door")) · 그물 \(ms("mesh")) · 가구 \(ms("vox")) · 세계 \(ms("world")) · 블랭키씨 \(ms("blanky")) · 소품 \(ms("prop"))"
+                    perfLine = "화면 갱신 \(Int((Float(perfN) / perfT).rounded()))/초 · 앱 \(ms("all"))ms(최대 \(String(format: "%.0f", perfMax * 1000))\(peak)) · 멈춤 \(String(format: "%.0f", stallMax * 1000)) · 문 \(ms("door")) · 그물 \(ms("mesh")) · 가구 \(ms("vox")) · 세계 \(ms("world")) · 블랭키씨 \(ms("blanky")) · 소품 \(ms("prop"))"
                 } else if perfLine != nil { perfLine = nil }
-                perfN = 0; perfT = 0; perfAcc = [:]; perfMax = 0; perfPeak = [:]
+                perfN = 0; perfT = 0; perfAcc = [:]; perfMax = 0; perfPeak = [:]; stallMax = 0
             }
         }
         t += dt
