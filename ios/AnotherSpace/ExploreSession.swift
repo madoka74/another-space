@@ -1528,7 +1528,6 @@ final class ExploreSession {
         // 움직임 계산은 지금 방과, 지금 방이 빌려 쓰는 하늘 세계의 대표 방만 (같은 테마 방 전체를 매 프레임 돌리지 않게)
         let hostNow = worlds[current]?.hostId ?? current
         let vSaved = fit.map { $0.toSaved(head) }
-        BlankyFigure.viewer = vSaved
         for (id, wld) in worlds { wld.viewer = vSaved; wld.tick(dt, active: id == current || id == hostNow) }
         soundTick(dt)
         placeHud(dt)
@@ -1815,7 +1814,30 @@ final class ExploreSession {
             }
             x += 0.1
         }
-        guard let pick = best else { return }
+        guard var pick = best else { return }
+        // 고른 윗면(같은 높이로 이어진 가구 윗면 칸들)의 가운데로 옮김 — 방 가운데에 가까운 점을 그대로 쓰면 가구 한쪽에 치우쳤음
+        do {
+            let cs = Vox.size
+            let start = SIMD2<Int>(Int((pick.0.x / cs).rounded(.down)), Int((pick.0.y / cs).rounded(.down)))
+            var seen: Set<SIMD2<Int>> = [start], queue = [start], sum = SIMD2<Float>(0, 0), n: Float = 0
+            while let c = queue.popLast(), seen.count < 900 {
+                let q = (SIMD2<Float>(Float(c.x), Float(c.y)) + 0.5) * cs
+                guard let hq = v.flatTop(q), abs(hq - pick.1) < 0.06 else { continue }
+                sum += q; n += 1
+                for d in [SIMD2<Int>(1, 0), SIMD2<Int>(-1, 0), SIMD2<Int>(0, 1), SIMD2<Int>(0, -1)] where !seen.contains(c &+ d) {
+                    seen.insert(c &+ d); queue.append(c &+ d)
+                }
+            }
+            if n > 0 {
+                let c = sum / n
+                // 가운데도 그릇 둘레(15cm)가 평평한 윗면이어야 (ㄱ자 가구면 가운데가 빈 곳일 수 있음 → 그땐 처음 점)
+                var ok = v.flatTop(c).map { abs($0 - pick.1) < 0.06 } ?? false
+                for o in [SIMD2<Float>(0.15, 0), SIMD2<Float>(-0.15, 0), SIMD2<Float>(0, 0.15), SIMD2<Float>(0, -0.15)] where ok {
+                    ok = v.flatTop(c + o).map { abs($0 - pick.1) < 0.06 } ?? false
+                }
+                if ok { pick = (c, pick.1, pick.2) }
+            }
+        }
         let fl = L.flat(pick.0)
         let top = SIMD3<Float>(fl.x, L.floorY + pick.1, fl.y)
         let me = f.toSaved(head)

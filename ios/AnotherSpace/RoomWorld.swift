@@ -253,8 +253,8 @@ final class RoomWorld {
         if !dc.trees.isEmpty { l.append(("bark", "tex")) }
         if let rk = dc.rocks { l.append((rk.tex, "tex")) }
         if dc.tents { l.append(("canvas", "tex")) }
-        if dc.sea { l.append(("water", "tex")) }
-        if dc.city { l.append((night ? "facade_night" : "facade", "tex")) }
+        if dc.sea { l += [("water", "tex"), ("sand_wet", "tex"), ("surf_crest", "tex")] }
+        if dc.city { l += [(night ? "facade_night" : "facade", "tex"), ("asphalt", "tex"), ("sidewalk", "tex"), ("city_ground", "tex")] }
         if dc.paintings { for i in 0..<6 { l.append(("art_\(i)", "tex")) } }
         if r.place == "valley" { l += [("river", "tex"), ("river_hi", "tex"), ("fall", "tex"), ("pebble", "tex"), ("rock", "tex"), ("cliff", "tex"), ("ripple", "tex"), ("grass", "tex"), ("pine_branch", "tex"), ("bark", "tex")] }
         if r.place == "valley" { for i in 0..<6 { l.append(("fish_\(i)", "tex")) } }
@@ -1557,9 +1557,11 @@ final class RoomWorld {
     private func addGround(_ dc: Decor, R: Float, floorY: Float) {
         var far = Geo()
         let farY: Float = dc.city ? floorY - 30 : floorY - 0.4         // 가까운 땅(무늬)과 충분히 떨어뜨려 멀리서 두 땅이 번갈아 비치지 않게
-        far.disc(center: SIMD3<Float>(center.x, farY, center.z), radius: 600, tile: 50, segments: 32)
+        far.disc(center: SIMD3<Float>(center.x, farY, center.z), radius: 600, tile: dc.city && !lineMode ? 10 : 50, segments: 32)
         let farCol = dc.city ? SIMD3<Float>(0.13, 0.13, 0.15) : style.groundFar
-        if !dc.sea, let e = far.entity("farGround", UnlitMaterial(color: Tex.color(farCol * tint))) { world.addChild(e) }
+        // 도시: 길 사이 땅은 판석·얼룩·풀 자국이 있는 바닥 (0.5.63 까지는 짙은 회색 한 빛)
+        let farMat: RealityKit.Material = dc.city && !lineMode ? Tex.unlit("city_ground", tint: Worlds.safe(tint * 0.85, min: 0.12)) : UnlitMaterial(color: Tex.color(farCol * tint))
+        if !dc.sea, let e = far.entity("farGround", farMat) { world.addChild(e) }
         // 가까운 땅 (무늬): 도시는 옥상 끝까지만, 바다는 모래사장만
         let nearR: Float = dc.city ? R + 3 : (dc.sea ? R + 9 : 80)
         var near = Geo()
@@ -1578,7 +1580,8 @@ final class RoomWorld {
         }
         if dc.sea {
             var w = Geo()
-            w.disc(center: SIMD3<Float>(center.x, floorY - 0.35, center.z), radius: 420, tile: 6, segments: 48)
+            waterTile = lineMode ? 6 : 12
+            w.disc(center: SIMD3<Float>(center.x, floorY - 0.35, center.z), radius: 420, tile: waterTile, segments: 48)
             if let e = w.entity("sea", Tex.unlit("water", tint: tint)) {
                 world.addChild(e)
                 water = e
@@ -1594,6 +1597,7 @@ final class RoomWorld {
                 if let e = hl.entity("horizon", Ink.line) { world.addChild(e) }
                 return
             }
+            addShore(R: R, floorY: floorY)
             // 수평선 안개 띠: 먼 바다의 잔물결 무늬가 자글자글해지는 곳과 하늘이 만나는 선을 부드럽게 덮음
             var hz = Geo()
             hz.ring(center: SIMD3<Float>(center.x, floorY - 2, center.z), radius: 230, y0: 0, y1: 16, repeats: 1, segments: 96)
@@ -1610,6 +1614,95 @@ final class RoomWorld {
             }
         }
     }
+
+    /// 바닷가: 모래사장 끝(R+9)에서 물속으로 비스듬히 들어가는 젖은 모래, 물가의 얕은 옥빛, 밀려와 부서지는 작은 물결 마루 셋,
+    /// 물가를 오르내리는 얇은 거품. 0.5.63 까지는 모래 판 끝이 물 위 32cm 낭떠러지였고 물결 없이 파란 판만 있어 바다 같지 않았음.
+    /// 움직임은 모두 처음 한 번 RealityKit 되풀이 애니메이션으로 맡김 (앱이 매 화면 옮기지 않게 — 기준서 5-0). 소리는 바다 엠비언트(파도)
+    private func addShore(R: Float, floorY: Float) {
+        let sandY = floorY - 0.03, waterY = floorY - 0.35
+        let r0 = R + 9, r1 = R + 13
+        let slope = (sandY - (floorY - 0.45)) / (r1 - r0)                 // 비탈 기울기 (1m에 10cm 남짓)
+        let shoreR = r0 + (sandY - waterY) / slope                          // 물가 (비탈이 물에 닿는 곳)
+        var wet = Geo()
+        wet.band(center: SIMD3<Float>(center.x, 0, center.z), radii: [r0 - 0.4, r0, r1], ys: [sandY, sandY, floorY - 0.45], vs: [0, 0, 0],
+                 tile: style.groundTile)
+        // 물가 비탈: 마른 모래에서 젖은 모래로 (안쪽 40cm 는 마른 모래 판과 겹치지 않게 아래로 1mm)
+        if let e = wet.entity("wetSand", Tex.unlit("sand_wet", tint: Worlds.safe(tint, min: 0.3))) {
+            e.position.y = -0.003
+            world.addChild(e)
+        }
+        // 얕은 물빛 (물가에서 25m 까지 옅어짐)
+        var sh = Geo()
+        sh.band(center: SIMD3<Float>(center.x, waterY + 0.004, center.z), radii: [shoreR - 0.3, shoreR + 25], ys: [0, 0], vs: [0, 1], repeats: 1)
+        if let tx = Tex.get("shallow"), let mk = Tex.get("shallow_a", raw: true) {
+            var m = UnlitMaterial(color: Tex.color(tint))
+            var p = MaterialParameters.Texture(tx); p.sampler = Tex.clamp
+            m.color = .init(tint: Tex.color(tint), texture: p)
+            var pm = MaterialParameters.Texture(mk); pm.sampler = Tex.clamp
+            m.blending = .transparent(opacity: .init(scale: 1, texture: pm))
+            m.writesDepth = false
+            if let e = sh.entity("shallowSea", m) { layer(e, 1); world.addChild(e) }
+        }
+        // 물결 마루 셋: 물가 8m 밖에서 생겨 점점 솟아 밀려오다 물가 앞에서 부서져 가라앉음 (둘레를 따라 높낮이가 달라 군데군데 끊김)
+        let rm = shoreR + 4.5
+        let crestMat = Tex.unlit("surf_crest", tint: Worlds.safe(tint, min: 0.3), folder: "tex", sampler: Tex.band)
+        for (k, period) in [Float(7.3), 8.6, 9.9].enumerated() {
+            var cg = Geo()
+            let seed = Float(k) * 2.1 + 0.7
+            let w: Float = 1.1, h: Float = 0.16
+            cg.band(center: .zero, radii: [rm + w * 0.6, rm, rm - w * 0.4], ys: [0, h, 0], vs: [0, 1, 0], segments: 220,
+                    repeats: 14, lift: { a in
+                        let v = 0.5 + 0.3 * sin(a * 5 + seed) + 0.25 * sin(a * 11 + seed * 3) + 0.15 * sin(a * 23 + seed * 5)
+                        return max(0, min(1, v))
+                    })
+            guard let e = cg.entity("surfCrest\(k)", crestMat) else { continue }
+            let at = SIMD3<Float>(center.x, waterY - 0.012, center.z)
+            e.transform = Transform(scale: [1, 0.0001, 1], rotation: simd_quatf(angle: Float(k) * 1.3, axis: [0, 1, 0]), translation: at)
+            world.addChild(e)
+            // 바깥(rm+4)에서 물가 앞(shoreR+0.4)까지: 처음 60% 동안 솟고, 남은 동안 부서지며 가라앉음
+            var frames: [Transform] = []
+            let n = 60
+            for i in 0...n {
+                let t = Float(i) / Float(n)
+                let r = (rm + 4) + (shoreR + 0.4 - (rm + 4)) * t
+                let hy = t < 0.6 ? pow(sin(t / 0.6 * .pi / 2), 1.4) : pow(cos((t - 0.6) / 0.4 * .pi / 2), 0.7)
+                frames.append(Transform(scale: [r / rm, max(0.0001, hy), r / rm], rotation: e.orientation, translation: at))
+            }
+            let anim = SampledAnimation<Transform>(frames: frames, name: "surf", tweenMode: .linear, frameInterval: period / Float(n),
+                                                   isAdditive: false, bindTarget: .transform)
+            if let res = try? AnimationResource.generate(with: anim) { surf.append((e, res.repeat(), Float(k) * 2.6)) }
+        }
+        // 물가 거품: 물가를 오르내림 (밀려 올라오면 비탈을 따라 위로, 빠지면 물속으로 가라앉아 흐려짐)
+        if let mk = Tex.get("surf_foam_a", raw: true) {
+            for (k, period) in [Float(4.7), 6.1].enumerated() {
+                var fg = Geo()
+                let radii: [Float] = [shoreR - 0.7, shoreR - 0.35, shoreR, shoreR + 0.5, shoreR + 1.1]
+                let ys = radii.map { r -> Float in max(sandY - slope * (r - r0), waterY) + 0.012 + Float(k) * 0.004 }
+                fg.band(center: .zero, radii: radii, ys: ys, vs: [1, 0.85, 0.6, 0.3, 0], segments: 200, repeats: 9)
+                var m = UnlitMaterial(color: Tex.color(SIMD3<Float>(0.95, 0.96, 0.96) * tint))
+                var pm = MaterialParameters.Texture(mk); pm.sampler = Tex.band
+                m.blending = .transparent(opacity: .init(scale: 0.85, texture: pm))
+                m.writesDepth = false
+                guard let e = fg.entity("surfFoam\(k)", m) else { continue }
+                layer(e, 2)
+                let base = SIMD3<Float>(center.x, 0, center.z)
+                let rot = simd_quatf(angle: Float(k) * 2.2, axis: [0, 1, 0])
+                let sIn = (shoreR - 0.45) / shoreR, sOut = (shoreR + 0.3) / shoreR
+                func tr(_ s: Float) -> Transform {
+                    Transform(scale: [s, 1, s], rotation: rot, translation: base + SIMD3<Float>(0, slope * shoreR * (1 - s), 0))
+                }
+                e.transform = tr(sOut)
+                world.addChild(e)
+                let anim = FromToByAnimation<Transform>(from: tr(sOut), to: tr(sIn), duration: TimeInterval(period / 2), timing: .easeInOut,
+                                                        bindTarget: .transform, repeatMode: .autoReverse)
+                if let res = try? AnimationResource.generate(with: anim) { surf.append((e, res, Float(k) * 1.7)) }
+            }
+        }
+    }
+    /// 바닷가 물결·거품 애니메이션 (장면에 들어간 뒤 한 번 맡김): 엔티티, 애니메이션, 늦게 시작할 시간
+    private var surf: [(Entity, AnimationResource, Float)] = []
+    private var waterTile: Float = 6
+    private var surfT: Float = 0
 
     /// 숲의 별이 보이는 밤: 별자리가 나무·나무 띠에 가리지 않게 숲 속 빈터처럼 (나무 꼭대기가 눈높이에서 19도 아래로 보이게)
     var starsVisible: Bool { forestSkyOpen }
@@ -3047,15 +3140,25 @@ final class RoomWorld {
                 if lineMode { tentLines.boxOutline(base: p, w: bw, d: bd, h: h, yaw: byaw, width: 0.2) }
                 cityNear.append(NeonCity.Box(base: p, w: bw, d: bd, h: h, yaw: byaw))
             }
+            // 길(차도 + 보도 + 1m) 위에는 세우지 않음 (Scenery.cityRoads — 0.5.63 까지는 길이 빌딩을 뚫고 지나갔음)
+            let roads = Scenery.cityRoads(R: R)
+            let lex = SIMD3<Float>(L.ex.x, 0, L.ex.y), lez = SIMD3<Float>(L.ez.x, 0, L.ez.y)
+            let roadBand = Scenery.roadHalf + Scenery.walkW + 1
+            func offRoad(_ p: SIMD3<Float>, _ r: Float) -> Bool {
+                let u = simd_dot(p - center, lex), v = simd_dot(p - center, lez)
+                return !roads.contains { abs(u - $0) < roadBand + r || abs(v - $0) < roadBand + r }
+            }
             func clear(_ p: SIMD3<Float>, _ r: Float) -> Bool {
+                guard offRoad(p, r) else { return false }
                 for b in cityNear + cityFar where simd_distance(SIMD2<Float>(b.base.x, b.base.z), SIMD2<Float>(p.x, p.z)) < r + max(b.w, b.d) * 0.72 + 8 { return false }
                 return true
             }
-            let rings: [(Float, Int, ClosedRange<Float>)] = [(22, 6, 18...42), (46, 8, 26...60), (82, 8, 40...90), (130, 6, 60...130)]
+            // 고리는 길 사이 블록 안에 오게 (첫 길 R+26, 다음 R+96, R+166 — 차도·보도 12m 를 비움)
+            let rings: [(Float, Int, ClosedRange<Float>)] = [(46, 8, 22...50), (72, 9, 30...80), (126, 8, 50...120), (192, 6, 70...140)]
             for (ringD, count, hr) in rings {
                 let off = Float.random(in: 0...1, using: &g)
                 for i in 0..<count {
-                    for _ in 0..<6 {
+                    for _ in 0..<10 {
                         let a = (Float(i) + off + Float.random(in: -0.25...0.25, using: &g)) / Float(count) * 2 * .pi
                         let d = R + ringD + Float.random(in: -6...6, using: &g)
                         let p = SIMD3<Float>(center.x + cos(a) * d, floorY - 30, center.z + sin(a) * d)
@@ -3671,10 +3774,20 @@ final class RoomWorld {
             cloudAt[i] = tr.translation
             cloudLeft[i] = dur
         }
+        if !surf.isEmpty {
+            // 장면에 들어간 뒤에 맡김 (장면 밖에서 맡긴 애니메이션은 돌지 않음). 셋이 함께 밀려오지 않게 조금씩 늦게 시작
+            surfT += dt
+            surf.removeAll { item in
+                let (e, res, delay) = item
+                guard e.scene != nil, surfT >= delay else { return false }
+                e.playAnimation(res)
+                return true
+            }
+        }
         if let w = water {
             let speed: Float = room.weather == "storm" ? 0.8 : (room.weather == "wind" ? 0.5 : 0.22)
             waterOff += dt * speed
-            if waterOff > 6 { waterOff -= 6 }
+            if waterOff > waterTile { waterOff -= waterTile }                 // 무늬 한 장만큼 가면 되돌림 (이음매 없이)
             w.position = SIMD3<Float>(waterOff, 0, waterOff * 0.4)
         }
         if let j = jelly {

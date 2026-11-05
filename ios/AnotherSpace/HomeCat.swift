@@ -209,8 +209,19 @@ final class HomeCat {
         case sit, walk, jumpUp, onTop, jumpDown, groom, stretch, loaf, sleep, flop, scratch, roll, swat, rub, meow, look,
              tilt, love, knead, yawn, pounce, puff, chase, hop, enter, leave,
              weave,                                      // 내 발치를 빙 돌며 다리에 몸을 비빔
-             spin                                        // 제 꼬리를 쫓아 빙글빙글
+             spin,                                       // 제 꼬리를 쫓아 빙글빙글
+             sneak                                       // 내 뒤를 살금살금 따라오다 돌아보면 얼음 (무궁화 꽃이 피었습니다)
     }
+    /// 이어서 할 일 (한 동작이 끝나 '앉기'로 돌아갈 때 대신 이어 함 — 여러 동작을 엮은 놀이)
+    private enum Step { case act(Act, Float), walk(SIMD2<Float>, Act, Float, Bool) }
+    private var queue: [Step] = []
+    private var draining = false
+    /// 같은 것만 되풀이하지 않게: 요즘 고른 것(5개)은 덜 고름. 기분(1~2분마다 바뀜)에 따라 고르는 것이 달라짐
+    private enum Mood { case playful, lazy, curious, cuddly }
+    private var mood: Mood = .lazy
+    private var moodT: Float = 0
+    private var recent: [String] = []
+    private var frozeT: Float = 0                                // 살금살금 중 들켜서 얼어 있은 시간
     private var act: Act = .enter
     private var actT: Float = 0
     private var actDur: Float = 1
@@ -426,6 +437,16 @@ final class HomeCat {
 
     // MARK: 동작 바꾸기
     private func start(_ a: Act, _ dur: Float) {
+        if a == .sit && !queue.isEmpty && !draining {
+            draining = true
+            let st = queue.removeFirst()
+            switch st {
+            case .act(let na, let nd): start(na, nd)
+            case .walk(let p, let na, let nd, let run): go(p, then: na, nd, run: run)
+            }
+            draining = false
+            return
+        }
         nav.reset()
         act = a
         actT = 0
@@ -453,6 +474,7 @@ final class HomeCat {
     /// 탭할 때마다 꼭 소리로 대답함 (멀리서도 또렷하게 — say는 거리에 따라 덜 줄어듦)
     func poke() {
         guard act != .leave && act != .enter else { return }
+        queue.removeAll()
         if act == .jumpUp || act == .jumpDown { mrrp(0); emote("exclaim"); return }     // 뛰는 중엔 대답만
         taps = taps.filter { t - $0 < 6 } + [t]
         goal = nil
@@ -644,8 +666,10 @@ final class HomeCat {
         lastHands = c.hands
 
         let busy = act == .jumpUp || act == .jumpDown || act == .leave || act == .enter || act == .puff || act == .hop || act == .weave || act == .spin
+            || act == .sneak
         if !busy {
             if let h = handNear, act != .roll && act != .chase {
+                queue.removeAll()
                 faceToward(SIMD2<Float>(h.x, h.z))
                 if handFast {
                     if act != .swat { goal = nil; start(.swat, 1.0); chirp(-3); emote("exclaim", 1) }
@@ -668,10 +692,16 @@ final class HomeCat {
                 followT -= dt
                 if followT <= 0, let s = viewSpot(c, near: 1.3) { followT = 0.6; go(s, then: .sit, 2.5) }
             } else if gazeT > 2.5 && (act == .sit || act == .loaf || act == .onTop || act == .groom) && meowCool <= 0 {
+                // 오래 바라봐 주면: 야옹하고 올려다봄 · 눈을 천천히 깜빡임(좋아한다는 뜻) · 갸웃 · 벌러덩 배를 보임 · 기지개 켜고 하품 (가구 위에선 앞의 셋만)
                 gazeT = 0
-                meow()
-                emote("note", 1.2)
-                start(.look, 2.2)
+                meowCool = 3
+                switch Int.random(in: 0...(elev > 0.05 ? 2 : 4)) {
+                case 0: meow(); emote("note", 1.2); start(.look, 2.2)
+                case 1: frontal = false; emote("heart", 1.2); say("cat_trill", -6); start(.love, 2.6)
+                case 2: frontal = true; mrrp(-4); emote("question", 1.2); start(.tilt, 1.6)
+                case 3: chirp(-5); start(.roll, 2.6); queue = [.act(.groom, 2)]
+                default: start(.stretch, 1.8); queue = [.act(.yawn, 1.3)]; say("cat_yawn", -8)
+                }
             }
         }
 
@@ -731,6 +761,27 @@ final class HomeCat {
         case .sit:
             sitFrame()
             if actT > actDur { decide(c) }
+        case .sneak:
+            // 무궁화 꽃이 피었습니다: 내 뒤 80cm 쯤을 살금살금 따라옴. 내가 돌아봐서 눈에 들어오면 그 자리에 얼음(웅크림) —
+            // 1.8초 넘게 들키면 들킨 걸 알고 야옹하며 갸웃 (끝). 20초 지나도 끝
+            let behind = me - c.fwd * 0.8
+            if inView {
+                frozeT += dt
+                show("cat_pounce0")
+                if frozeT > 1.8 { frontal = true; meow(-3); emote("question", 1.2); start(.tilt, 1.6); break }
+            } else {
+                frozeT = max(0, frozeT - dt)
+                let v = behind - pos
+                let d = simd_length(v)
+                if d > 0.15 {
+                    let np = pos + v / d * min(d, 0.45 * dt)
+                    if c.free(np) { moveDir = v / d; faceToward(pos + moveDir); pos = np }
+                    show(loop(Self.walkFrames, fps: 5))
+                } else {
+                    show("cat_pounce0")
+                }
+            }
+            if actT > actDur { start(.sit, 1.5) }
         case .groom:
             show(loop(["cat_groom0", "cat_groom1"], fps: 3))
             if actT > actDur { start(.sit, 2) }
@@ -983,6 +1034,11 @@ final class HomeCat {
         if ground < elev - 0.05 {
             elev = max(ground, elev - dt * 2.5)                  // 가장자리를 벗어나면 짧게 뛰어내리듯
             if elev < 0.01 { elev = 0 }
+        } else if ground < elev - 0.003 {
+            // 5cm 안쪽으로 조금 떠 있으면(뛰어내린 자리 높이를 높게 쟀거나 밑 가구 높이가 낮아짐) 살며시 내려앉음 —
+            // 예전엔 이 경우를 그대로 두어 2~3cm 뜬 채 한동안 걸어 다녔음
+            elev = max(ground, elev - dt * 0.4)
+            if elev < 0.005 { elev = 0 }
         } else if act != .onTop && ground > 0.05 {
             elev = ground                                         // 가구 위를 걸을 땐 그 윗면 높이에 딱 붙어서
         }
@@ -1326,29 +1382,29 @@ final class HomeCat {
             let s = me + c.fwd * 0.42 + SIMD2<Float>(-c.fwd.y, c.fwd.x) * Float.random(in: -0.15...0.15)
             if c.free(s) && pathOK(pos, s, c) { go(s, then: .rub, 3.5); return }
         }
-        var opts: [(Float, () -> Bool)] = []
-        opts.append((1.3, { [unowned self] in start(.sit, Float.random(in: 1.5...3.5)); return true }))
+        var opts: [(String, Float, () -> Bool)] = []
+        opts.append(("sit", 1.3, { [unowned self] in start(.sit, Float.random(in: 1.5...3.5)); return true }))
         // 이곳저곳 돌아다니기: 내 앞쪽 넓게(양옆 75도까지) 아무 데나
-        opts.append((2.8, { [unowned self] in
+        opts.append(("roam", 2.8, { [unowned self] in
             guard let s = roamSpot(c) else { return false }
             go(s, then: Bool.random() ? .sit : .groom, Float.random(in: 1.5...3)); return true
         }))
-        opts.append((1.4, { [unowned self] in start(.groom, Float.random(in: 2.5...4.5)); return true }))
-        opts.append((1.0, { [unowned self] in start(.loaf, Float.random(in: 5...10)); return true }))
-        opts.append((0.8, { [unowned self] in start(.stretch, 1.8); return true }))
-        opts.append((0.5, { [unowned self] in say("cat_yawn", -6); start(.yawn, 1.4); return true }))
-        opts.append((0.7, { [unowned self] in start(.roll, 2.4); chirp(-6); return true }))
-        opts.append((0.9, { [unowned self] in meow(-4); emote("note", 1.2); start(.meow, 1.4); return true }))
-        opts.append((0.6, { [unowned self] in emote("question", 1.2); start(.tilt, 1.6); return true }))
-        if !sulking { opts.append((0.7, { [unowned self] in frontal = true; emote("heart", 1.2); start(.love, 3); return true })) }
-        opts.append((2.4, { [unowned self] in
+        opts.append(("groom", 1.4, { [unowned self] in start(.groom, Float.random(in: 2.5...4.5)); return true }))
+        opts.append(("loaf", 1.0, { [unowned self] in start(.loaf, Float.random(in: 5...10)); return true }))
+        opts.append(("stretch", 0.8, { [unowned self] in start(.stretch, 1.8); return true }))
+        opts.append(("yawn", 0.5, { [unowned self] in say("cat_yawn", -6); start(.yawn, 1.4); return true }))
+        opts.append(("roll", 0.7, { [unowned self] in start(.roll, 2.4); chirp(-6); return true }))
+        opts.append(("meow", 0.9, { [unowned self] in meow(-4); emote("note", 1.2); start(.meow, 1.4); return true }))
+        opts.append(("tilt", 0.6, { [unowned self] in emote("question", 1.2); start(.tilt, 1.6); return true }))
+        if !sulking { opts.append(("love", 0.7, { [unowned self] in frontal = true; emote("heart", 1.2); start(.love, 3); return true })) }
+        opts.append(("view", 2.4, { [unowned self] in
             guard let s = viewSpot(c, near: Float.random(in: 1.1...2.2)) else { return false }
             go(s, then: .sit, Float.random(in: 2...4)); return true
         }))
-        opts.append((2.4, { [unowned self] in jumpUpSomewhere(c) }))
-        opts.append((1.0, { [unowned self] in scratchSomewhere(c) }))
+        opts.append(("up", 2.4, { [unowned self] in jumpUpSomewhere(c) }))
+        opts.append(("scratch", 1.0, { [unowned self] in scratchSomewhere(c) }))
         // 털실 공 놀이: 공이 보이면 노려보다 덮침, 없으면 꺼내 옴
-        opts.append((ball == nil ? 3.2 : 4.5, { [unowned self] in          // 털실 공 놀이는 자주 (공이 있으면 더 자주)
+        opts.append(("ball", ball == nil ? 3.2 : 4.5, { [unowned self] in          // 털실 공 놀이는 자주 (공이 있으면 더 자주)
             guard makeBall(near: pos, c) else { return false }
             // 혼자 하는 공놀이는 공이 내 시야(앞 4m 안) 안에 있을 때만 — 내가 다른 쪽을 보는데 뒤쪽 공에만 붙어 있지 않게
             guard t < playUntil || Self.inView(SIMD2<Float>(ballPos.x, ballPos.y), c) else { return false }
@@ -1364,7 +1420,7 @@ final class HomeCat {
         }))
         // 발치를 빙 돌며 부비부비 (가만히 서 있는 나에게)
         if !sulking && c.still > 2.5 && dist < 2.4 {
-            opts.append((1.4, { [unowned self] in
+            opts.append(("weave", 1.4, { [unowned self] in
                 let d0 = simd_length(pos - me) > 0.05 ? simd_normalize(pos - me) : -c.fwd
                 let s = me + d0 * 0.36
                 guard c.pass(s), reachNow(c).reach(s) else { return false }
@@ -1375,28 +1431,57 @@ final class HomeCat {
             }))
         }
         // 제 꼬리 쫓기
-        opts.append((0.45, { [unowned self] in say("cat_chatter", -6); start(.spin, 1.8); return true }))
+        opts.append(("spin", 0.45, { [unowned self] in say("cat_chatter", -6); start(.spin, 1.8); return true }))
         // 공을 내 쪽으로 쳐서 보내고 올려다봄 (같이 놀자)
         if !sulking, ball != nil, c.still > 1.5, simd_distance(ballPos, me) > 1.0, simd_distance(ballPos, me) < 4, Self.inView(ballPos, c) {
-            opts.append((1.6, { [unowned self] in inviteMe = true; hits = 0; hitsMax = 1; start(.chase, 10); return true }))
+            opts.append(("invite", 1.6, { [unowned self] in inviteMe = true; hits = 0; hitsMax = 1; start(.chase, 10); return true }))
         }
         // 우다다: 보이는 곳 이곳저곳을 신나게 뜀
-        opts.append((0.5, { [unowned self] in
+        opts.append(("zoom", 0.5, { [unowned self] in
             guard let s = viewSpot(c, near: Float.random(in: 1.4...2.5)) else { return false }
             go(s, then: .hop, 0.55, run: true); return true
         }))
-        if c.still > 20 { opts.append((1.0, { [unowned self] in start(Bool.random() ? .sleep : .flop, Float.random(in: 12...25)); return true })) }
-        // 가중치 뽑기 (안 되면 다음 것)
-        var pool = opts
+        if c.still > 20 { opts.append(("sleep", 1.0, { [unowned self] in start(Bool.random() ? .sleep : .flop, Float.random(in: 12...25)); return true })) }
+        // 엮은 놀이: 그루밍 → 기지개 → 하품 → 식빵 / 돌아다니다 발톱 긁기 → 그루밍 / 내 뒤를 살금살금 (무궁화 꽃)
+        opts.append(("combo_rest", 0.8, { [unowned self] in
+            start(.groom, Float.random(in: 2...3.5)); queue = [.act(.stretch, 1.8), .act(.yawn, 1.3), .act(.loaf, Float.random(in: 6...12))]; return true
+        }))
+        opts.append(("combo_explore", 0.8, { [unowned self] in
+            guard scratchSomewhere(c) else { return false }
+            queue = [.act(.groom, 2.2), .act(.look, 1.6)]
+            return true
+        }))
+        if !sulking && dist > 1.2 && elev < 0.05 {
+            opts.append(("sneak", 0.9, { [unowned self] in frozeT = 0; start(.sneak, 20); return true }))
+        }
+        // 기분: 1~2분마다 바뀜 (신남·느긋·호기심·애교) — 같은 순서로만 놀지 않게
+        if t > moodT {
+            moodT = t + Float.random(in: 60...120)
+            mood = [Mood.playful, .lazy, .curious, .cuddly].randomElement()!
+        }
+        func mm(_ k: String) -> Float {
+            switch mood {
+            case .playful: return ["ball", "zoom", "spin", "sneak", "invite", "roll"].contains(k) ? 1.8 : (["loaf", "sleep", "yawn"].contains(k) ? 0.5 : 1)
+            case .lazy: return ["loaf", "sleep", "groom", "yawn", "stretch", "combo_rest", "sit"].contains(k) ? 1.9 : (["zoom", "spin", "ball"].contains(k) ? 0.5 : 1)
+            case .curious: return ["roam", "up", "scratch", "combo_explore", "view"].contains(k) ? 1.8 : 1
+            case .cuddly: return ["love", "weave", "view", "meow", "tilt", "invite"].contains(k) ? 2.0 : 1
+            }
+        }
+        // 가중치 뽑기 (안 되면 다음 것) — 요즘 고른 것은 덜
+        var pool = opts.map { o -> (String, Float, () -> Bool) in (o.0, o.1 * mm(o.0) * (recent.contains(o.0) ? 0.3 : 1), o.2) }
         while !pool.isEmpty {
-            let total = pool.reduce(Float(0)) { $0 + $1.0 }
+            let total = pool.reduce(Float(0)) { $0 + $1.1 }
             var r = Float.random(in: 0..<max(0.001, total))
             var idx = 0
             for (i, o) in pool.enumerated() {
-                r -= o.0
+                r -= o.1
                 if r <= 0 { idx = i; break }
             }
-            if pool[idx].1() { return }
+            if pool[idx].2() {
+                recent.append(pool[idx].0)
+                if recent.count > 5 { recent.removeFirst() }
+                return
+            }
             pool.remove(at: idx)
         }
         start(.sit, 3)

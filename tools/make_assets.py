@@ -1399,6 +1399,45 @@ def floor_roof():
     save_jpg('roof', rgb)
 
 
+def city_ground():
+    """도시 바닥 (옥상 30m 아래): 아스팔트(한 장 8m — 잔 골재 알갱이, 땜질한 네모 자국, 가는 금), 보도블록(한 장 2m — 50cm 네모 판 4×4,
+    판마다 조금씩 다른 빛, 줄눈), 길 사이 땅(한 장 10m — 큰 콘크리트 판, 얼룩). 0.5.63 까지는 콘크리트를 어둡게 칠한 판과 짙은 회색 땅뿐이었음"""
+    r = rng(461)
+    yy, xx = np.mgrid[0:N, 0:N]
+    v = 0.45 * noise(0.3, N, 462) + 0.35 * noise(1.4, N, 463) + 0.2 * noise(2.6, N, 464)
+    rgb = colorize(v, [(0, (34, 35, 38)), (0.5, (56, 57, 60)), (0.8, (72, 72, 74)), (1, (98, 97, 96))])
+    speck = noise(0.05, N, 465) > 0.82
+    rgb[speck] = rgb[speck] * 1.35
+    for _ in range(7):                                                    # 땜질 자국 (조금 더 짙고 매끈)
+        x0, y0 = r.integers(0, N - 200, 2); w, h = r.integers(60, 200, 2)
+        sl = (slice(y0, y0 + h), slice(x0, x0 + w))
+        rgb[sl] = rgb[sl] * 0.88 + 3
+    crack = np.abs(noise(2.0, N, 466) - 0.5) < 0.006
+    rgb[crack] = rgb[crack] * 0.55
+    save_jpg('asphalt', rgb)
+    # 보도블록
+    v = 0.6 * noise(0.6, N, 471) + 0.4 * noise(2.0, N, 472)
+    rgb = colorize(v, [(0, (128, 124, 118)), (1, (176, 172, 164))])
+    cell = (yy // 256) * 4 + (xx // 256)
+    tone = r.random(16)[cell]
+    warm = r.random(16)[cell] < 0.25
+    rgb = rgb * (0.86 + 0.18 * tone)[..., None]
+    rgb[warm] = rgb[warm] * np.array([1.04, 0.97, 0.9])
+    joint = ((xx % 256) < 5) | ((yy % 256) < 5)
+    rgb[joint] = rgb[joint] * 0.6
+    save_jpg('sidewalk', rgb)
+    # 길 사이 땅: 큰 판석 + 얼룩 + 군데군데 풀 자국
+    v = 0.5 * noise(0.5, N, 481) + 0.5 * noise(2.4, N, 482)
+    rgb = colorize(v, [(0, (82, 82, 82)), (0.6, (112, 110, 106)), (1, (140, 138, 132))])
+    stain = noise(2.6, N, 483)
+    rgb = rgb * (0.82 + 0.3 * stain)[..., None]
+    grass = noise(2.2, N, 484) > 0.74
+    rgb[grass] = rgb[grass] * 0.5 + np.array([60, 84, 44.0]) * 0.5
+    joint = ((xx % 341) < 4) | ((yy % 341) < 4)
+    rgb[joint] = rgb[joint] * 0.62
+    save_jpg('city_ground', rgb)
+
+
 def floor_dirt():
     v = 0.5 * noise(2.4, N, 351) + 0.3 * noise(0.8, N, 352) + 0.2 * noise(1.6, N, 353, aniso=(0.3, 3))
     rgb = colorize(v, [(0, (72, 54, 38)), (0.5, (122, 96, 66)), (1, (166, 140, 102))])
@@ -1529,12 +1568,53 @@ def facade(night=False):
 
 
 def water():
-    """잔물결 바다 (반복)"""
-    v = 0.55 * noise(2.2, N, 421, aniso=(0.5, 2.0)) + 0.45 * noise(1.2, N, 422, aniso=(0.4, 2.5))
-    rgb = colorize(v, [(0, (16, 52, 78)), (0.5, (30, 84, 110)), (0.85, (70, 130, 150)), (1, (190, 220, 226))])
-    spark = v > 0.9
-    rgb[spark] = [230, 240, 240]
+    """바다 물결 (반복, 한 장 12m): 큰 너울(길게 한 방향) + 그 위 잔물결 + 물결 마루의 하늘빛, 드문드문 흰 물거품.
+    0.5.63 까지는 잔물결 한 가지 무늬라 6m마다 같은 무늬가 되풀이되고 '파란 바닥'처럼 보였음"""
+    swell = noise(2.8, N, 421, aniso=(2.2, 0.4))                      # 큰 너울 (가로로 긴 마루)
+    chop = noise(1.6, N, 422, aniso=(1.8, 0.7))                         # 잔물결
+    fine = noise(0.9, N, 423)                                            # 아주 잔 반짝임
+    v = 0.5 * swell + 0.35 * chop + 0.15 * fine
+    v = np.clip((v - v.mean()) * 1.6 + 0.5, 0, 1)                       # 마루·골 대비를 또렷하게
+    # 물결 마루(밝은 쪽)는 하늘을 비춰 밝고 푸르게, 골은 짙은 남색
+    rgb = colorize(v, [(0, (10, 38, 62)), (0.35, (18, 62, 92)), (0.6, (34, 92, 122)), (0.8, (66, 128, 152)), (0.93, (120, 170, 188)), (1, (196, 222, 230))])
+    # 흰 물거품: 큰 너울 마루와 잔물결 마루가 겹치는 곳에만 조금
+    cap = (swell > 0.78) & (chop > 0.72)
+    rgb[cap] = rgb[cap] * 0.4 + np.array([236, 242, 244.0]) * 0.6
     save_jpg('water', rgb)
+
+
+def shore():
+    """바닷가: 젖은 모래(물가 비탈), 밀려오는 물결 마루(앞면 물빛 → 위 흰 물거품), 물가를 오르내리는 얇은 거품 막, 얕은 물빛"""
+    # 젖은 모래: 마른 모래보다 짙고 매끈, 물 빠진 자국(가로 줄)
+    yy = np.mgrid[0:N, 0:N][0]
+    streak = np.sin(yy / N * 2 * np.pi * 7 + noise(2.4, N, 431) * 5) * 0.5 + 0.5
+    v = 0.55 * noise(1.0, N, 432) + 0.25 * noise(2.4, N, 433) + 0.2 * streak
+    save_jpg('sand_wet', colorize(v, [(0, (118, 100, 74)), (0.5, (146, 126, 94)), (0.85, (168, 150, 118)), (1, (196, 186, 166))]))
+    # 물결 마루: u 둘레(이어짐), v 0(아래 물속) → 1(위 꼭대기). 앞면은 물빛, 꼭대기는 흰 거품 (거품 끝은 들쭉날쭉)
+    W, H = 512, 128
+    u = noise1(W, 1.6, 434)[None, :]
+    vv = np.linspace(0, 1, H)[:, None]
+    edge = 0.62 + 0.2 * (u - 0.5)
+    foam = np.clip((vv - edge) / 0.12, 0, 1)
+    tex = noise(1.2, W, 435, h=H, aniso=(1.0, 0.5))
+    water_c = np.array([30, 96, 120.0]) * (0.75 + 0.5 * vv[..., None]) + np.array([20, 30, 30.0]) * tex[..., None]
+    white = np.array([234, 240, 242.0]) * (0.88 + 0.12 * tex[..., None])
+    rgb = water_c * (1 - foam[..., None]) + white * foam[..., None]
+    save_jpg('surf_crest', rgb[::-1])                                    # 그림 위쪽 = v 1
+    # 물가 거품 막: 그물 같은 흰 거품 (투명 바탕), u 둘레, v 바다 쪽(0) → 뭍 쪽(1): 뭍 쪽 끝이 짙은 거품 줄, 바다 쪽은 옅게 사라짐
+    W, H = 1024, 128
+    lace = noise(1.1, W, 436, h=H, aniso=(1.0, 0.6))
+    holes = noise(0.7, W, 437, h=H)
+    vv = np.linspace(0, 1, H)[:, None]
+    lead = 0.8 + 0.12 * (noise1(W, 1.8, 438)[None, :] - 0.5)
+    line_ = np.exp(-((vv - lead) / 0.05) ** 2)
+    film = np.clip(vv / lead, 0, 1) ** 2.2 * (lace > 0.55) * (0.4 + 0.6 * holes)
+    a = np.clip(np.maximum(line_ * 0.95, film * 0.7), 0, 1) * (vv < lead + 0.06)
+    save_png('surf_foam', np.ones((H, W, 3)) * 245, a[::-1])
+    # 얕은 물빛: v 0(물가) → 1(먼 쪽) 옥빛이 옅어짐
+    H = 256
+    vv = np.linspace(0, 1, H)[:, None] * np.ones((1, 16))
+    save_png('shallow', np.ones((H, 16, 3)) * [64, 168, 168], ((1 - vv) ** 1.5 * 0.62)[::-1])
 
 
 def canvas():
@@ -2887,7 +2967,7 @@ def main():
             prop_simple('driftwood', [(0, (100, 96, 88)), (0.5, (150, 144, 132)), (1, (196, 190, 176))], 419, aniso=(0.2, 3)),
             prop_simple('hay', [(0, (150, 120, 60)), (0.5, (196, 164, 92)), (1, (232, 206, 140))], 423, aniso=(0.3, 2.5)),
             prop_simple('concrete', [(0, (116, 114, 110)), (1, (172, 170, 164))], 425, beta=0.6),
-            facade(), facade(night=True), water(), canvas(), paintings(), glow(), scan_grid(), haze(),
+            facade(), facade(night=True), water(), shore(), city_ground(), canvas(), paintings(), glow(), scan_grid(), haze(),
             people(), _cafe_boards(), flame(), fire_art(), stream_art(), street_shops(), street_shops(night=True),
             jelly_art(), fish_art(), neon_art(), speaker_art(), roof_tile(),
             townhouse(), townhouse(night=True), shopfront(), shopfront(night=True),

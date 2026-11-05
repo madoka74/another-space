@@ -211,6 +211,31 @@ struct Geo {
         }
     }
 
+    /// 둥근 띠 (위에서 보는 고리): 반지름 줄 radii 마다 높이 ys(가운데 c.y 기준)·v값 vs. tile 이 있으면 uv = xz/tile (바닥 무늬가 이어지게),
+    /// 없으면 u = 둘레(한 바퀴 repeats 번), v = vs. lift(각도): 줄마다 높이에 곱함 (물결 마루가 둘레를 따라 높낮이가 다르게). 양면
+    mutating func band(center c: SIMD3<Float>, radii: [Float], ys: [Float], vs: [Float], segments: Int = 160, tile: Float? = nil,
+                       repeats: Float = 1, lift: ((Float) -> Float)? = nil) {
+        let n = radii.count
+        guard n >= 2, ys.count == n, vs.count == n else { return }
+        let base = UInt32(pos.count)
+        for i in 0...segments {
+            let t = Float(i) / Float(segments)
+            let a = t * 2 * .pi
+            let k = lift?(a) ?? 1
+            for j in 0..<n {
+                let p = c + SIMD3<Float>(cos(a) * radii[j], ys[j] * k, sin(a) * radii[j])
+                pos.append(p)
+                uv.append(tile.map { SIMD2<Float>(p.x, p.z) / $0 } ?? SIMD2<Float>(t * repeats, vs[j]))
+            }
+        }
+        for i in 0..<UInt32(segments) {
+            for j in 0..<UInt32(n - 1) {
+                let a0 = base + i * UInt32(n) + j, a1 = a0 + 1, b0 = a0 + UInt32(n), b1 = b0 + 1
+                idx += [a0, b0, b1, a0, b1, a1, a0, b1, b0, a0, a1, b1]
+            }
+        }
+    }
+
     /// 상자 (건물): 가운데 바닥 c, 크기, 방향. 옆면은 tile m마다 무늬 (창 격자가 건물마다 이어지게)
     mutating func box(base c: SIMD3<Float>, w: Float, d: Float, h: Float, yaw: Float, tile: Float) {
         let ax = SIMD3<Float>(cos(yaw), 0, -sin(yaw)), az = SIMD3<Float>(sin(yaw), 0, cos(yaw))

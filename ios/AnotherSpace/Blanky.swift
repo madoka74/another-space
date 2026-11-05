@@ -61,6 +61,10 @@ enum BlankyMesh {
     static let armTh: [Float] = [0.44, 0.355, 0.31, 0.225, 0.115, 0.065, 0.03]
     static let legLen: Float = 0.405
     static let thigh: Float = 0.21, shin: Float = 0.23           // 앉기 계산용 (무릎이 휘는 곳 가운데까지 / 그 아래 발바닥까지)
+    /// 앉을 때 엉덩이 마디를 앉는 면보다 이만큼 위에 (키 1 기준). 껍데기에서 잰 값: 엉덩이(움직이지 않는 몸) 아래 끝 0.432,
+    /// 눕힌 허벅지 아랫면은 마디에서 0.035~0.043 아래. 0.5.63 까지는 0.045(허벅지 기준)라 엉덩이 뒤쪽이 3.7% 떠 보였음 →
+    /// 엉덩이가 면에 닿도록 낮추고 허벅지는 면 속으로 조금 눌려 들어가게 (사람이 앉으면 엉덩이·허벅지가 눌리듯)
+    static let sitOn: Float = 0.012
     static let M = 24                                            // 팔다리 곡선 점 수
 
     static func lerp(_ t: [(Float, Float)], _ y: Float) -> Float {
@@ -462,7 +466,6 @@ final class BlankyFigure {
     private let tint: SIMD3<Float>
     private let pen: Float
     private let order: Int32
-    private(set) var ember: Entity?
 
     /// 몸 자세 (키 1 기준 거리, 라디안). 팔다리는 그림의 선 자세(팔이 어깨 비탈을 따라 벌어져 늘어진 모양)에서 더하는 값
     struct Pose {
@@ -614,37 +617,8 @@ final class BlankyFigure {
         return holder
     }
 
-    /// 오른손 담배 (앞·바깥쪽으로 뻗고 끝에 빨간 불씨)
-    func addCigarette() -> Entity {
-        let k = 1 / H
-        let holder = Entity()
-        holder.orientation = BK.ry(-0.5) * BK.rx(.pi / 2 - 0.15)
-        hand.addChild(holder)
-        _ = prop(.generateCylinder(height: 0.085 * k, radius: 0.0045 * k), propMat([0.95, 0.94, 0.9]), holder, at: SIMD3<Float>(0, 0.04 * k, 0))
-        let em: RealityKit.Material = look == .line ? Ink.line : Tex.with(look) { UnlitMaterial(color: Tex.color(SIMD3<Float>(1, 0.36, 0.08))) }
-        let e = ModelEntity(mesh: .generateSphere(radius: 0.0058 * k), materials: [em])
-        e.position = SIMD3<Float>(0, 0.083 * k, 0)
-        holder.addChild(e)
-        Sorting.apply(e, Int(order))
-        ember = e
-        return holder
-    }
-
-    /// 내 눈 자리(저장 좌표) — 멀리 있는 블랭키씨는 자세를 덜 자주 다시 계산 (한 명마다 1만 5천 점을 매 화면 휘어 앱 계산을 많이 먹음)
-    static var viewer: SIMD3<Float>?
-    private var applyN = 0
-    private var lastApply: CFTimeInterval = 0
     func apply(_ p: Pose) {
-        // 멀수록 자세를 덜 자주 (자리 옮김은 부르는 쪽이 매 화면 — 몸 전체가 같이 늦으니 이음새는 생기지 않음)
-        // 시간으로 나눔: 3m 밖은 1초에 30번, 7m 밖은 20번, 12m 밖은 15번까지만 (화면 갱신이 45여도 걸음이 끊겨 보이지 않을 만큼)
-        if let v = Self.viewer {
-            let d = simd_distance(SIMD2<Float>(root.position.x, root.position.z), SIMD2<Float>(v.x, v.z))
-            let gap: CFTimeInterval = d > 12 ? 1.0 / 15 : (d > 7 ? 1.0 / 20 : (d > 3 ? 1.0 / 30 : 0))
-            let now = CACurrentMediaTime()
-            applyN += 1
-            if applyN > 1 && now - lastApply < gap { return }            // 처음 한 번은 꼭 (움직이지 않는 세계의 앉은 자세 등)
-            lastApply = now
-        }
+        // 자세는 매 화면 (0.5.59에 넣은 '멀수록 덜 자주(초당 15~30번)'는 걸음·몸짓을 끊어 보이게 해서 0.5.64에 뺌 — 화면 갱신 수와 상관 없었음)
         pelvis.position = SIMD3<Float>(p.sway.x, BlankyMesh.hipY + p.lift, p.sway.y)
         pelvis.orientation = BK.ry(p.pelvisYaw) * BK.rz(p.pelvisRoll)
         let sq = BK.ry(p.twist + 0.4 * p.headYaw) * BK.rx(p.lean + 0.5 * p.headPitch) * BK.rz(p.side + 0.5 * p.headRoll)
@@ -699,7 +673,7 @@ final class BlankyFigure {
     static let armKnee = SIMD4<Float>(0, 0, 1.1, 0)                   // 앉아서 손을 무릎에
     static let armBook = SIMD4<Float>(0, 0, 1.9, 0)                   // 가슴 앞 책 (위팔은 몸 옆에 내리고 아래팔만 앞으로)
     static let armWarm = SIMD4<Float>(0.45, 0, 0.9, 0)                // 모닥불에 손 쬠
-    static let armWaist = SIMD4<Float>(0, 0.1, 1.1, 0)                // 담배 든 손을 허리 앞에
+    static let armWaist = SIMD4<Float>(0, 0.1, 1.1, 0)                // 손을 허리 앞에
     static let armGround = SIMD4<Float>(-1.15, 0.05, 0.9, 0)          // 뒤로 바닥 짚음 (몸 0.55 젖힘)
     static func setArm(_ p: inout Pose, _ k: Int, _ a: SIMD4<Float>) {
         p.arm[k] = SIMD3<Float>(a.x, a.y, a.z)
@@ -911,7 +885,7 @@ final class BlankyCrowd {
             let p = SIMD3<Float>(f.x, env.ground, f.z) + d * 1.05
             guard env.free(p, 1.0) else { continue }
             guard let ag = add(.fire, at: p, yaw: yawTo(-d), speed: 0) else { return }
-            ag.seat = 0.29 / ag.fig.H + 0.045                   // 엉덩이 마디는 앉는 면보다 몸 아래 끝까지(키의 4.5%)만큼 위
+            ag.seat = 0.29 / ag.fig.H + BlankyMesh.sitOn
             ag.foot = 0.4 / ag.fig.H
             // 앉은 통나무 (불과 나란히 가로로)
             let side = SIMD3<Float>(-d.z, 0, d.x)
@@ -1017,7 +991,7 @@ final class BlankyCrowd {
         ag.path = [ds[i].door + ds[i].out * 0.75 + SIMD3<Float>(0, 0.15, 0), ds[i].door + ds[i].out * 0.35 + SIMD3<Float>(0, 0.3, 0), ds[i].door + SIMD3<Float>(0, 0.45, 0)]
     }
 
-    /// 도시: 옥상 끝에 서서 밖(도시)을 보며 담배
+    /// 도시: 옥상 끝에 서서 밖(도시)을 내다봄 (0.5.63 까지는 담배를 피웠음 — 사용자 요청으로 뺌)
     private func addSmoker() {
         for _ in 0..<24 {
             let p = env.ring(Float.random(in: 0...1, using: &g), Float.random(in: 1.4...2.4, using: &g))
@@ -1025,15 +999,7 @@ final class BlankyCrowd {
             var out = p - env.center
             out.y = 0
             guard let ag = add(.smoker, at: p, yaw: yawTo(out) + Float.random(in: -0.5...0.5, using: &g), speed: 0) else { return }
-            _ = ag.fig.addCigarette()
-            ag.fig.apply(smokePose(ag, cyc: 6))
-            if let em = ag.fig.ember {
-                let at = em.position(relativeTo: root)
-                let pl = SmokePlume(at: at + SIMD3<Float>(0, 0.02, 0), size: 0.035, height: 0.7, alpha: 0.22,
-                                    color: [0.85, 0.85, 0.86], look: env.look, sortGroup: Sorting.group, wind: [0.02, 0, 0.01], count: 6, life: 3)
-                root.addChild(pl.root)
-                plumes.append(pl)
-            }
+            ag.fig.apply(lookoutPose(ag))
             return
         }
     }
@@ -1111,7 +1077,7 @@ final class BlankyCrowd {
         switch a.kind {
         case .fire: a.fig.apply(firePose(a)); return
         case .gaze: a.fig.apply(gazePose(a)); return
-        case .smoker: a.fig.apply(smokePose(a, cyc: a.t.truncatingRemainder(dividingBy: 11))); return
+        case .smoker: a.fig.apply(lookoutPose(a)); return
         default: break
         }
         if a.hidden {
@@ -1151,10 +1117,16 @@ final class BlankyCrowd {
                         a.blockT += dt
                         if a.blockT > 1.2 {
                             a.blockT = 0
-                            a.path = []
-                            a.avoid = bk.pos
-                            if case .beach = a.kind { a.dir = -a.dir }
-                            a.wait = Float.random(in: 0.2...0.8, using: &g)
+                            if let det = detour(a, around: bk) {
+                                // 막은 이를 오른쪽으로 비켜 돌아 지나감 (둘이 마주 오면 서로 오른쪽으로 비켜 엇갈림).
+                                // 0.5.63 까지는 돌아서기만 해서, 돌아선 쪽이 바위·텐트로 막혔으면 다시 마주 보고 돌아서기를 되풀이하며 한참 서 있었음
+                                a.path = det
+                            } else {
+                                a.path = []
+                                a.avoid = bk.pos
+                                if case .beach = a.kind { a.dir = -a.dir }
+                                a.wait = Float.random(in: 0.2...1.6, using: &g)      // 서로 같은 때 다시 떠나 또 마주치지 않게 조금씩 다르게
+                            }
                         }
                     } else {
                         a.blockT = 0
@@ -1178,6 +1150,30 @@ final class BlankyCrowd {
         a.fig.apply(p)
         a.fig.root.position = a.pos
         a.fig.root.orientation = BK.ry(a.yaw)
+    }
+
+    /// 앞을 막은 이 b 를 옆으로 비켜 지나가는 길: 오른쪽(안 되면 왼쪽)으로 1~1.4m 비켜 b 너머까지, 그다음 원래 길 중 b 너머 점들로 이어감
+    private func detour(_ a: Agent, around b: Agent) -> [SIMD3<Float>]? {
+        var ab = b.pos - a.pos; ab.y = 0
+        guard simd_length(ab) > 1e-3 else { return nil }
+        let f = simd_normalize(ab)
+        let right = SIMD3<Float>(-f.z, 0, f.x)
+        var wet = false
+        if case .river = a.kind { wet = true }
+        for side: Float in [1, -1] {
+            for off: Float in [1.0, 1.4] {
+                var s1 = a.pos + right * side * off + f * 0.3
+                var s2 = b.pos + right * side * off + f * 1.0
+                s1.y = a.pos.y; s2.y = a.pos.y
+                guard segFree(a.pos, s1, wet: wet), segFree(s1, s2, wet: wet) else { continue }
+                if agents.contains(where: { o in o !== a && !o.hidden && (simd_distance(o.pos, s1) < 0.9 || simd_distance(o.pos, s2) < 0.9) }) { continue }
+                let past = simd_dot(s2 - a.pos, f)
+                let rest = a.path.filter { simd_dot($0 - a.pos, f) > past + 0.3 }
+                if let n = rest.first, !segFree(s2, n, wet: wet) { continue }
+                return [s1, s2] + rest
+            }
+        }
+        return nil
     }
 
     private func turn(_ a: Agent, _ want: Float, _ dt: Float) {
@@ -1301,7 +1297,7 @@ final class BlankyCrowd {
     }
 
     private func gazePose(_ a: Agent) -> BlankyFigure.Pose {
-        var p = BlankyFigure.sit(seat: 0.05, foot: 0.3, t: a.t)
+        var p = BlankyFigure.sit(seat: BlankyMesh.sitOn + 0.01, foot: 0.3, t: a.t)
         p.lean = -0.45 + 0.03 * sin(a.t * 0.2)
         BlankyFigure.setArm(&p, 0, BlankyFigure.armGround)                                           // 뒤로 짚은 두 손
         BlankyFigure.setArm(&p, 1, BlankyFigure.armGround)
@@ -1312,15 +1308,15 @@ final class BlankyCrowd {
         return p
     }
 
-    /// cyc: 11초 한 바퀴 — 1~2초 담배를 입으로, 2~3.4초 빪, 3.4~4.6초 내림
-    private func smokePose(_ a: Agent, cyc: Float) -> BlankyFigure.Pose {
+    /// 옥상 끝에서 도시를 내다봄: 두 손을 허리 앞에 모으고, 천천히 고개를 돌려 둘러보다가 가끔(23초마다) 몸을 숙여 아래 거리를 내려다봄
+    private func lookoutPose(_ a: Agent) -> BlankyFigure.Pose {
         var p = BlankyFigure.idle(t: a.t)
-        let r = BK.bump(cyc, 1, 2, 3.4, 4.6)
-        BlankyFigure.mixArm(&p, 1, BlankyFigure.armWaist, BlankyFigure.armSip, r)
-        p.arm[0] = SIMD3<Float>(-0.04, 0.0, 0.35)
-        p.lean = 0.25 * r + 0.02 * sin(a.t * 0.2)
-        p.headYaw = 0.3 * sin(a.t * 0.07) * (1 - r)
-        p.headPitch = 0
+        let peer = BK.bump(a.t.truncatingRemainder(dividingBy: 23), 9, 11, 15, 17)
+        BlankyFigure.setArm(&p, 0, BlankyFigure.armWaist)
+        BlankyFigure.setArm(&p, 1, BlankyFigure.armWaist)
+        p.lean = 0.03 + 0.22 * peer + 0.02 * sin(a.t * 0.2)
+        p.headYaw = 0.45 * sin(a.t * 0.06) * (1 - 0.6 * peer)
+        p.headPitch = 0.05 * sin(a.t * 0.13) + 0.3 * peer
         return p
     }
 }
@@ -1353,6 +1349,7 @@ final class BlankyIndoor {
     private var phase: Float = 0
     private var blend: Float = 0
     private var seat: (p: SIMD2<Float>, dir: SIMD2<Float>, h: Float)?
+    private var nearOK = false                                           // 지금 길은 내 곁을 살짝 비켜 지나가도 되는 길 (go near)
     var seatSpot: SIMD2<Float>? { seat?.p }
     private var stuckW: SIMD2<Float>?, stuckBest: Float = 0, stuckT: Float = 0
     private var cup: Entity?
@@ -1435,7 +1432,9 @@ final class BlankyIndoor {
             var walking = false
             // 내 곁 1.2m 안으로는 다가오지 않음 (고개를 돌리다 바로 옆에 서 있으면 놀람) → 멈춰서 나를 보고, 다음엔 나와 먼 곳으로
             //   (이미 나에게서 멀어지는 중이면 그대로 감)
-            if dMe < 1.2 && target != nil, let w = path.first, simd_dot(w - pos, toMe) > 0 {
+            // 다음 길 토막이 지금보다 나에게 더 가까이(10cm 넘게) 오거나 1m 안으로 들어올 때만 멈춤 — 내 곁을 비켜 돌아가는 길까지
+            // 멈추게 하면(0.5.63: 다음 점이 내 쪽이기만 하면 멈춤) 내 옆에 선 블랭키씨가 떠나려 할 때마다 서서 다시 찾다 계속 제자리였음
+            if dMe < 1.2 && target != nil && !nearOK, let w = path.first, Self.closest(me, pos, w) < min(1.0, dMe) - 0.1 {
                 target = nil
                 path = []
                 stopT = 2
@@ -1532,7 +1531,7 @@ final class BlankyIndoor {
             cup?.isEnabled = !reading
             book?.isEnabled = reading
         }
-        var p = BlankyFigure.sit(seat: s.h / H + 0.045, foot: 0.36 / H, t: t)
+        var p = BlankyFigure.sit(seat: s.h / H + BlankyMesh.sitOn, foot: 0.36 / H, t: t)
         if reading {
             // 두 손으로 책을 가슴 앞에 들고 내려다봄. 가끔 장을 넘김
             let turn = BK.bump(t.truncatingRemainder(dividingBy: 17), 3, 3.6, 4.2, 4.8)
@@ -1588,25 +1587,46 @@ final class BlankyIndoor {
             let d = simd_distance(q, pos)
             if d > 1.2 && d < 3.2 && c.free(q) && simd_distance(q, me) > 1.6 && go(q, c, me) { return }
         }
+        // 내가 곁에 서 있어 길이 모두 내 곁을 지나야 하면: 그림 앞·빈 바닥 어디든 내 곁을 살짝 비켜 지나가는 길로 (그대로 서 있지 않게)
+        if simd_distance(me, pos) < 1.6 {
+            if place == "gallery" {
+                for k in arts.indices.shuffled(using: &g) where k != art {
+                    let (ac, n) = arts[k]
+                    let q = SIMD2<Float>(ac.x + n.x * 1.2, ac.z + n.z * 1.2)
+                    if c.free(q) && simd_distance(q, me) > 1.5 && go(q, c, me, near: true) { art = k; return }
+                }
+            }
+            for _ in 0..<14 {
+                guard let q = sample() else { continue }
+                if c.free(q) && simd_distance(q, pos) > 1.2 && simd_distance(q, me) > 1.6 && go(q, c, me, near: true) { return }
+            }
+        }
         wait = 2
     }
 
-    /// q 까지 길이 있으면 떠남 (없으면 다른 곳을 고르게 false). 길이 내 곁 1m 안을 지나가도 고르지 않음
-    private func go(_ q: SIMD2<Float>, _ c: HomeCat.Ctx, _ me: SIMD2<Float>) -> Bool {
+    static func closest(_ m: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
+        let ab = b - a
+        let tt = max(0, min(1, simd_dot(m - a, ab) / max(1e-6, simd_length_squared(ab))))
+        return simd_distance(m, a + ab * tt)
+    }
+
+    /// q 까지 길이 있으면 떠남 (없으면 다른 곳을 고르게 false). 길이 내 곁 1m 안을 지나가도 고르지 않음.
+    /// near: 내가 곁에 있어 보통 길이 하나도 없을 때 — 내 곁을 조금 가까이(지금보다 30cm 안, 60cm 밖) 지나가는 길도 받음
+    private func go(_ q: SIMD2<Float>, _ c: HomeCat.Ctx, _ me: SIMD2<Float>, near: Bool = false) -> Bool {
         guard let pth = HomeCat.plan(from: pos, to: q, reach: 0.12, c), !pth.isEmpty else { return false }
         // 내가 이미 1m 안에 있으면(내가 다가간 경우) 지금보다 더 가까워지지만 않으면 됨
-        let lim = min(1.0, simd_distance(me, pos) - 0.05)
+        let d0 = simd_distance(me, pos)
+        let lim = near ? min(0.6, d0 - 0.3) : min(1.0, d0 - 0.05)
         var a = pos
         for b in pth {
-            let ab = b - a
-            let tt = max(0, min(1, simd_dot(me - a, ab) / max(1e-6, simd_length_squared(ab))))
-            if simd_distance(me, a + ab * tt) < lim { return false }
+            if Self.closest(me, a, b) < lim { return false }
             a = b
         }
         target = q
         path = pth
         startTurn = true
         replans = 0
+        nearOK = near
         return true
     }
 }

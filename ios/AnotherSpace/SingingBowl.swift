@@ -131,7 +131,8 @@ final class SingingBowl {
         // 제자리: 그릇 옆(나를 향한 쪽에서 오른쪽으로 비켜) 윗면 위에 눕힘, 머리가 그릇 쪽
         var fm = SIMD3<Float>(toMe.x, 0, toMe.z)
         fm = simd_length(fm) > 0.01 ? simd_normalize(fm) : SIMD3<Float>(0, 0, 1)
-        let right = SIMD3<Float>(-fm.z, 0, fm.x)
+        // 나(그릇을 보는 사람)의 오른쪽 = 앞(-fm) × 위. 0.5.63 까지는 (-fm.z, 0, fm.x)로 왼쪽이라 손잡이가 왼쪽에 놓였음
+        let right = SIMD3<Float>(fm.z, 0, -fm.x)
         let p = fm * 0.13 + right * 0.06 + SIMD3<Float>(0, Self.headR, 0)
         let axis = simd_normalize(-right * 0.9 - fm * 0.3)               // 머리가 그릇 쪽(조금 안쪽)을 봄
         let q = simd_quatf(from: SIMD3<Float>(1, 0, 0), to: axis)

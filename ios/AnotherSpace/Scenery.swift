@@ -488,90 +488,169 @@ final class Scenery {
     }
 
     // MARK: 도시
+    /// 도시 길 (옥상 30m 아래): 집(옥상) 둘레 블록을 감싸는 바둑판 길 — 집 가운데에서 가로·세로 축(ex, ez)으로 이만큼 떨어진 줄마다.
+    /// 빌딩도 이 길(차도 + 보도)을 피해 세움 (RoomWorld 빌딩 고리) — 0.5.63 까지는 길이 아무 데나(18~140m) 나 빌딩을 뚫고 지나갔음
+    static func cityRoads(R: Float) -> [Float] {
+        let first = R + 26
+        return [first, -first, first + 70, -(first + 70), first + 140, -(first + 140)]
+    }
+    static let roadHalf: Float = 7                                     // 차로 넷(한쪽 둘, 3.5m) — 가운데에서 끝까지
+    static let walkW: Float = 4                                        // 보도 폭
+
     private func addCars<G: RandomNumberGenerator>(R: Float, floorY: Float, night: Bool, using g: inout G) {
         let y = floorY - 30
         let colors: [SIMD3<Float>] = [[0.72, 0.1, 0.1], [0.92, 0.92, 0.9], [0.12, 0.18, 0.34], [0.14, 0.14, 0.15], [0.62, 0.64, 0.66],
                                       [0.24, 0.34, 0.28], [0.95, 0.76, 0.12], [0.48, 0.5, 0.56]]
-        let offs: [Float] = (0..<8).map { _ in Float.random(in: 18...140, using: &g) * (Bool.random(using: &g) ? 1 : -1) }
-        addRoads(offs, y: y, len: 360)
-        for k in 0..<8 {
+        // 길마다 가로(ex 따라)·세로(ez 따라) 한 줄씩: k 짝수 = ex 따라, 홀수 = ez 따라
+        var offs: [Float] = []
+        for o in Self.cityRoads(R: R) { offs += [o, o] }
+        let len: Float = 360
+        addRoads(offs, y: y, len: len, night: night, using: &g)
+        for k in 0..<offs.count {
             let along = k % 2 == 0 ? ex : ez
             let side = k % 2 == 0 ? ez : ex
             let off = offs[k]
-            let len: Float = 360
             let a = center + side * off - along * (len / 2) + SIMD3<Float>(0, y - center.y, 0)
-            for c in 0..<4 {
+            let n = abs(off) < R + 60 ? 4 : 3                                 // 가까운 길에 차가 조금 더
+            for c in 0..<n {
                 // 승용차·SUV·택시(노랑)·버스(가끔): 차체 + 유리창 둘레 + 바퀴 넷 + 앞 등·뒤 등 (밤엔 불빛이 또렷)
                 let r = Float.random(in: 0...1, using: &g)
                 let kind = r < 0.5 ? 0 : (r < 0.8 ? 1 : (r < 0.93 ? 2 : 3))
                 let col = kind == 2 ? SIMD3<Float>(0.96, 0.78, 0.12) : (kind == 3 ? SIMD3<Float>(0.2, 0.42, 0.7) : colors[Int.random(in: 0..<colors.count, using: &g)])
                 let car = makeCar(kind: kind, color: col, night: night)
-                let dir = (k / 2) % 2 == 0 ? along : -along
-                let lane: Float = dir == along ? 1.8 : -1.8
-                let start = (dir == along ? a : a + along * len) + side * lane
+                let fwd = Bool.random(using: &g)
+                let dir = fwd ? along : -along
+                // 오른쪽 통행: 가는 쪽 오른편 차로 둘 중 하나 (버스는 바깥 차로)
+                let right = SIMD3<Float>(-dir.z, 0, dir.x)
+                let laneO: Float = kind == 3 ? 5.25 : (Bool.random(using: &g) ? 1.75 : 5.25)
+                let start = (fwd ? a : a + along * len) + right * laneO
                 car.orientation = simd_quatf(angle: atan2(dir.x, dir.z), axis: [0, 1, 0])
                 far.addChild(car)
-                let s0 = (Float(c) * len / 4 + Float.random(in: 0...20, using: &g)).truncatingRemainder(dividingBy: max(1, len))
+                let s0 = (Float(c) * len / Float(n) + Float.random(in: 0...20, using: &g)).truncatingRemainder(dividingBy: max(1, len))
                 // 처음 자리를 바로 둠: 움직임은 지금 방(과 대표 방) 세계에서만 돌아서, 옆방 세계의 차는 자리를 한 번도 못 받고
                 // 만든 자리(저장 좌표 원점 = 집 안)에 남아 열린 문 너머로 거대하게 보였음 (들어가면 그제야 도로로 옮겨짐)
                 car.position = start + dir * s0
-                movers.append(Mover(e: car, a: start, d: dir, len: len, speed: kind == 3 ? 8 : Float.random(in: 9...16, using: &g),
+                movers.append(Mover(e: car, a: start, d: dir, len: len, speed: kind == 3 ? 8 : Float.random(in: 9...15, using: &g),
                                     s: s0, bob: 0))
             }
         }
     }
 
-    /// 자동차 한 대 (앞 = +z). kind 0 승용차 1 SUV 2 택시 3 버스
-    /// 차가 달리는 줄마다 도로: 아스팔트(차로 둘, 폭 7.6m) + 양옆 보도(2m), 가운데 노란 겹선·양 끝 흰 실선·차로 사이가 아니라 가운데만 —
-    /// 가로세로 도로가 만나는 곳(교차로)엔 칠한 선을 긋지 않음. 예전엔 검은 먼 땅 위를 차만 달려 이상했음(0.5.52)
-    private func addRoads(_ offs: [Float], y: Float, len: Float) {
-        var asphalt = Geo(), walk = Geo(), paint = Geo(), white = Geo(), lines = Geo()
+    /// 길: 아스팔트 차도(한쪽 두 차로) + 연석(15cm 턱) + 보도블록 보도, 가운데 노란 겹선·차로 사이 흰 점선·끝 흰 실선,
+    /// 교차로 앞 정지선·횡단보도(얼룩말 줄), 보도 위 가로수·가로등(밤엔 불빛). 교차로 안엔 차선을 긋지 않음
+    private func addRoads<G: RandomNumberGenerator>(_ offs: [Float], y: Float, len: Float, night: Bool, using g: inout G) {
+        var asphalt = Geo(), walk = Geo(), curb = Geo(), paint = Geo(), white = Geo(), lines = Geo()
+        var poles = Geo(), lamps = Geo(), crowns = Geo(), trunks = Geo()
         let line = look == .line
-        let half: Float = 3.8, sw: Float = 2.0
+        let half = Self.roadHalf, sw = Self.walkW
+        let up = SIMD3<Float>(0, 1, 0)
         for k in 0..<offs.count {
             let along = k % 2 == 0 ? ex : ez
             let side = k % 2 == 0 ? ez : ex
             let c0 = center + side * offs[k] + SIMD3<Float>(0, y - center.y, 0)
             let lift: Float = k % 2 == 0 ? 0.03 : 0.05                      // 교차로에서 두 도로 면이 겹쳐 깜빡이지 않게
-            let a = c0 - along * (len / 2), b = c0 + along * (len / 2)
-            func strip(_ g: inout Geo, _ s0: Float, _ s1: Float, _ dy: Float, tile: Float) {
-                let p0 = a + side * s0, p1 = b + side * s0, p2 = b + side * s1, p3 = a + side * s1
-                let up = SIMD3<Float>(0, lift + dy, 0)
-                g.quad(p0 + up, p1 + up, p2 + up, p3 + up, SIMD2<Float>(0, 0), SIMD2<Float>(len / tile, 0), SIMD2<Float>(len / tile, (s1 - s0) / tile), SIMD2<Float>(0, (s1 - s0) / tile))
-            }
-            strip(&asphalt, -half, half, 0, tile: 6)
-            strip(&walk, half, half + sw, 0.12, tile: 2)
-            strip(&walk, -half - sw, -half, 0.12, tile: 2)
-            if line {
-                for sv: Float in [-half, half] { lines.stroke(a + side * sv + SIMD3<Float>(0, lift + 0.13, 0), b + side * sv + SIMD3<Float>(0, lift + 0.13, 0), width: 0.12) }
-            }
+            let a = c0 - along * (len / 2)
             // 교차로 자리 (이 도로 따라 잰 거리): 직각으로 지나는 도로들
-            let cross = offs.indices.filter { ($0 % 2) != (k % 2) }.map { offs[$0] - simd_dot(c0 - center, along) }
-            func free(_ s: Float) -> Bool { !cross.contains { abs($0 - s) < half + sw + 0.5 } }
+            let cross = offs.indices.filter { ($0 % 2) != (k % 2) }.map { offs[$0] }
+            func inCross(_ s: Float, _ m: Float) -> Bool { cross.contains { abs($0 - s) < half + sw + m } }
+            /// 길 따라 s0~s1, 옆으로 o0~o1 네모 (높이 dy). uv 는 길이·폭(m)/tile
+            func rect(_ gg: inout Geo, _ s0: Float, _ s1: Float, _ o0: Float, _ o1: Float, _ dy: Float, tile: Float) {
+                let u = up * (lift + dy)
+                let p0 = a + along * (s0 + len / 2) + side * o0 + u, p1 = a + along * (s1 + len / 2) + side * o0 + u
+                let p2 = a + along * (s1 + len / 2) + side * o1 + u, p3 = a + along * (s0 + len / 2) + side * o1 + u
+                gg.quad(p0, p1, p2, p3, SIMD2<Float>(s0, o0) / tile, SIMD2<Float>(s1, o0) / tile, SIMD2<Float>(s1, o1) / tile, SIMD2<Float>(s0, o1) / tile)
+            }
+            rect(&asphalt, -len / 2, len / 2, -half, half, 0, tile: 8)
+            // 보도: 교차로(직각 차도) 자리에선 끊김 — 보도 면 15cm 위, 차도 쪽 연석 옆면
             var s: Float = -len / 2
+            var segs: [(Float, Float)] = []
+            var cur: Float? = nil
+            while s <= len / 2 {
+                let blocked = cross.contains { abs($0 - s) < half }
+                if blocked { if let c = cur { segs.append((c, s)); cur = nil } } else if cur == nil { cur = s }
+                s += 0.5
+            }
+            if let c = cur { segs.append((c, len / 2)) }
+            for (s0, s1) in segs {
+                for sg: Float in [-1, 1] {
+                    let o0 = sg * half, o1 = sg * (half + sw)
+                    rect(&walk, s0, s1, min(o0, o1), max(o0, o1), 0.15, tile: 2)
+                    // 연석 옆면 (차도 쪽)
+                    let u0 = up * lift, u1 = up * (lift + 0.15)
+                    let q0 = a + along * (s0 + len / 2) + side * o0, q1 = a + along * (s1 + len / 2) + side * o0
+                    curb.quad(q0 + u0, q1 + u0, q1 + u1, q0 + u1, SIMD2<Float>(s0 / 2, 0), SIMD2<Float>(s1 / 2, 0), SIMD2<Float>(s1 / 2, 0.08), SIMD2<Float>(s0 / 2, 0.08))
+                    if line { lines.stroke(q0 + u1, q1 + u1, width: 0.12) }
+                    // 가로수(14m마다)·가로등(28m마다, 나무 사이) — 차도에서 1m 안쪽 보도 위, 교차로 모퉁이 6m 는 비움
+                    var t = s0 + 6
+                    var n = 0
+                    while t < s1 - 6 {
+                        let base = a + along * (t + len / 2) + side * (sg * (half + 1)) + up * (lift + 0.15)
+                        if n % 2 == 0 {
+                            let h = Float.random(in: 4.5...6.5, using: &g)
+                            trunks.box(base: base, w: 0.25, d: 0.25, h: h * 0.55, yaw: 0, tile: 1)
+                            crowns.band(center: base, radii: [0.01, h * 0.28, h * 0.36, h * 0.3, 0.01], ys: [h * 0.98, h * 0.88, h * 0.65, h * 0.45, h * 0.42],
+                                        vs: [0, 0.3, 0.55, 0.8, 1], segments: 9, tile: 1.6)
+                        } else {
+                            poles.box(base: base, w: 0.16, d: 0.16, h: 7, yaw: 0, tile: 1)
+                            // 차도 쪽으로 뻗은 팔 + 등
+                            let arm = base + up * 7 - side * sg * 1.2
+                            poles.box(base: base + up * 6.9 - side * sg * 0.6, w: 0.1, d: 1.2, h: 0.1, yaw: atan2(side.x, side.z), tile: 1)
+                            lamps.box(base: arm - up * 0.18, w: 0.5, d: 0.5, h: 0.18, yaw: 0, tile: 1)
+                        }
+                        n += 1
+                        t += 14
+                    }
+                }
+            }
+            // 차선 (교차로 안·횡단보도 자리 빼고): 노란 겹선, 차로 사이 흰 점선(3m 칠·5m 빔), 끝 흰 실선
+            s = -len / 2
             while s < len / 2 {
-                let s1 = min(len / 2, s + 3)
-                if free(s) && free(s1) {
-                    // 가운데 노란 겹선(끊김 없이 3m씩) + 양 끝 흰 실선
-                    for (o, w) in [(Float(-0.12), Float(0.12)), (0.12, 0.12), (-half + 0.3, 0.15), (half - 0.3, 0.15)] {
-                        let p = c0 + along * s + side * o, q = c0 + along * s1 + side * o
-                        let up = SIMD3<Float>(0, lift + 0.012, 0)
-                        let h = side * (w / 2)
-                        if line { if abs(o) < 0.2 { lines.stroke(p + up, q + up, width: 0.1) } }
-                        else if abs(o) < 0.2 { paint.quad(p - h + up, q - h + up, q + h + up, p + h + up, .zero, .zero, .zero, .zero) }
-                        else { white.quad(p - h + up, q - h + up, q + h + up, p + h + up, .zero, .zero, .zero, .zero) }
+                let s1 = min(len / 2, s + 1)
+                if !inCross(s, 3.5) && !inCross(s1, 3.5) {
+                    for (o, w, dash) in [(Float(-0.15), Float(0.12), false), (0.15, 0.12, false), (-3.5, 0.12, true), (3.5, 0.12, true),
+                                         (-half + 0.3, 0.15, false), (half - 0.3, 0.15, false)] {
+                        if dash && (s + len).truncatingRemainder(dividingBy: 8) >= 3 { continue }
+                        if line { if abs(o) < 0.2 { rect(&lines, s, s1, o - w / 2, o + w / 2, 0.012, tile: 1) }; continue }
+                        if abs(o) < 0.2 { rect(&paint, s, s1, o - w / 2, o + w / 2, 0.012, tile: 1) } else { rect(&white, s, s1, o - w / 2, o + w / 2, 0.012, tile: 1) }
                     }
                 }
                 s = s1
             }
+            // 교차로마다 이 길 쪽 두 횡단보도(얼룩말 줄 0.5m 칠·0.5m 빔, 폭 3m) + 정지선
+            if !line {
+                for cs in cross where abs(cs) < len / 2 - 10 {
+                    for dirS: Float in [-1, 1] {
+                        let z0 = cs + dirS * (half + sw + 0.3)                     // 직각 길 보도 앞
+                        let z1 = z0 + dirS * 3
+                        var o = -half + 0.5
+                        while o < half - 0.5 {
+                            rect(&white, min(z0, z1), max(z0, z1), o, o + 0.5, 0.014, tile: 1)
+                            o += 1
+                        }
+                        let st = z1 + dirS * 1.2                                    // 정지선 (교차로로 들어오는 쪽 차로만 — 오른쪽 통행)
+                        let d = along * -dirS
+                        let rs: Float = simd_dot(SIMD3<Float>(-d.z, 0, d.x), side) > 0 ? 1 : -1
+                        let o0: Float = rs > 0 ? 0.3 : -half + 0.3, o1: Float = rs > 0 ? half - 0.3 : -0.3
+                        rect(&white, min(st, st + dirS * 0.4), max(st, st + dirS * 0.4), o0, o1, 0.014, tile: 1)
+                    }
+                }
+            }
         }
-        let am: RealityKit.Material = line ? Ink.paper(1) : Tex.unlit("concrete", tint: [0.27, 0.27, 0.29], folder: "tex", sampler: Tex.tiling)   // 아스팔트 무늬가 없어 콘크리트를 어둡게
-        let wm: RealityKit.Material = line ? Ink.paper(0) : Tex.unlit("concrete", tint: [0.85, 0.85, 0.83], folder: "tex", sampler: Tex.tiling)
+        let dk: Float = night ? 0.45 : 1
+        let am: RealityKit.Material = line ? Ink.paper(1) : Tex.unlit("asphalt", tint: SIMD3<Float>(repeating: 0.95 * dk), folder: "tex", sampler: Tex.tiling)
+        let wm: RealityKit.Material = line ? Ink.paper(0) : Tex.unlit("sidewalk", tint: SIMD3<Float>(repeating: 0.95 * dk), folder: "tex", sampler: Tex.tiling)
+        let cm: RealityKit.Material = line ? Ink.paper(0) : Tex.unlit("concrete", tint: SIMD3<Float>(repeating: 0.7 * dk), folder: "tex", sampler: Tex.tiling)
         if let e = asphalt.entity("cityRoads", am) { far.addChild(e) }
         if let e = walk.entity("citySidewalks", wm) { far.addChild(e) }
-        if !line, let e = paint.entity("cityRoadPaint", UnlitMaterial(color: Tex.color([0.92, 0.78, 0.25]))) { far.addChild(e) }
-        if !line, let e = white.entity("cityRoadEdge", UnlitMaterial(color: Tex.color([0.88, 0.88, 0.86]))) { far.addChild(e) }
+        if let e = curb.entity("cityCurbs", cm) { far.addChild(e) }
+        if !line, let e = paint.entity("cityRoadPaint", UnlitMaterial(color: Tex.color(SIMD3<Float>(0.9, 0.74, 0.22) * dk))) { far.addChild(e) }
+        if !line, let e = white.entity("cityRoadEdge", UnlitMaterial(color: Tex.color(SIMD3<Float>(0.86, 0.86, 0.84) * dk))) { far.addChild(e) }
         if line, let e = lines.entity("cityRoadLines", Ink.line) { far.addChild(e) }
+        let poleM: RealityKit.Material = line ? Ink.line : UnlitMaterial(color: Tex.color(SIMD3<Float>(0.3, 0.31, 0.33) * dk))
+        if let e = poles.entity("cityPoles", poleM) { far.addChild(e) }
+        if let e = lamps.entity("cityLamps", line ? Ink.paper(0) : UnlitMaterial(color: Tex.color(night ? [1, 0.86, 0.6] : [0.82, 0.82, 0.8]))) { far.addChild(e) }
+        if let e = trunks.entity("cityTreeTrunks", line ? Ink.line : Tex.unlit("bark", tint: SIMD3<Float>(repeating: 0.7 * dk), folder: "tex", sampler: Tex.tiling)) { far.addChild(e) }
+        if let e = crowns.entity("cityTreeCrowns", line ? Ink.paper(0) : Tex.unlit("moss", tint: SIMD3<Float>(0.75, 0.9, 0.7) * dk, folder: "tex", sampler: Tex.tiling)) { far.addChild(e) }
     }
 
     private func makeCar(kind: Int, color: SIMD3<Float>, night: Bool) -> Entity {
