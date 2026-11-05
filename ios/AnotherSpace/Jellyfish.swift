@@ -55,6 +55,10 @@ final class JellySea {
     var head: SIMD3<Float>?
     /// 손 자리 (저장 좌표) — 방 안 해파리를 손으로 톡 건드리면 갓을 확 오므리며 반대쪽으로 밀려 헤엄쳐 감
     var hands: [SIMD3<Float>] = []
+    /// 바깥(모래사장) 블랭키씨 발 자리 — 몸(높이 1.9m·반지름 35cm 기둥)을 뚫고 지나가지 않게 비켜 감 (0.5.56 통과함)
+    var bodies: [SIMD3<Float>] = []
+    /// 가까이 나는 갈매기 자리 (반지름 35cm)
+    var birds: [SIMD3<Float>] = []
 
     private static let palette: [SIMD3<Float>] = [[0.55, 0.85, 1.0], [0.78, 0.62, 1.0], [1.0, 0.62, 0.86], [0.5, 1.0, 0.9],
                                                   [1.0, 0.78, 0.62], [0.72, 0.8, 1.0]]
@@ -407,8 +411,28 @@ final class JellySea {
                     if d < 0.65 { j.target = j.pos + simd_normalize(SIMD3<Float>(away.x, 0.2, away.z) + SIMD3<Float>(0.0001, 0, 0)) * 1.2 }
                 }
             }
+            // 블랭키씨·갈매기: 가까우면(몸 + 40cm) 그 반대쪽으로 비켜 헤엄치고, 닿을 만큼이면 새 목표도 반대쪽으로
+            let jr = j.size * 0.6
+            func avoid(_ c: SIMD3<Float>, _ r: Float, _ horizontalOnly: Bool) {
+                var d = j.pos - c
+                if horizontalOnly { d.y = 0 }
+                let l = simd_length(d)
+                let lim = r + jr + 0.4
+                guard l < lim else { return }
+                let dir = l > 1e-3 ? d / l : SIMD3<Float>(1, 0, 0)
+                want += dir * (lim - l) * 0.8
+                if l < r + jr + 0.1 { j.target = j.pos + dir * 1.5; j.retarget = 5 }
+            }
+            for b in bodies where j.pos.y > b.y - 0.2 && j.pos.y < b.y + 2.1 { avoid(b, 0.35, true) }
+            for b in birds { avoid(b, 0.35, false) }
             j.vel += (want - j.vel) * min(1, dt * 0.9)
             var np = j.pos + j.vel * dt
+            // 그래도 몸 속으로 들어가려 하면 겉으로 밀어냄 (뚫고 지나가지 않게)
+            for b in bodies where np.y > b.y - 0.2 && np.y < b.y + 2.1 {
+                var d = np - b; d.y = 0
+                let l = simd_length(d), lim = 0.35 + jr
+                if l < lim { let dir = l > 1e-3 ? d / l : SIMD3<Float>(1, 0, 0); np.x = b.x + dir.x * lim; np.z = b.z + dir.z * lim }
+            }
             if j.inside {
                 if insideOK(j.pos) {
                     j.escape = nil

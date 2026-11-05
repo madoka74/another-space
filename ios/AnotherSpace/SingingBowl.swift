@@ -4,15 +4,14 @@ import RealityKit
 import simd
 
 /// 숲 싱잉볼: 별자리가 보이지 않는 숲(낮·비·눈 등)에서 공간 가운데쯤 평평한 가구 위에 놓이는 놋쇠 그릇과 말렛.
-/// 말렛은 동물 장난감처럼 집음(ToyTag, 이름 "bowlmallet"). 물리에 가깝게 (0.5.54):
-/// - 쥐는 모습: 연필 쥐듯 머리가 아래·앞으로 비스듬히 (쥔 손 쪽에서 몸 가운데 쪽으로) — 내 눈에 옆모습이 보이고, 옆으로 쳐서 그릇 겉면에 머리 옆이 닿음.
-///   (0.5.53은 멀리서 집으면 눈→손 방향으로 곧게 뻗어 끝만 보였음)
-/// - 몸 전체가 닿음: 머리(반지름 1.6cm)와 자루(0.9cm) 여러 점이 그릇 껍데기(옆모습 단면 부호 거리)·가구 윗면을 뚫지 못함.
-///   손이 한 화면에 몇 cm씩 움직여도 4mm씩 나눠 옮기며 닿는지 봄 — 얇은 그릇 벽(5mm)을 한 번에 건너뛰어 통과하던 것(0.5.53)을 없앰
-/// - 치기: 떨어져 있던 머리가 겉면에 닿는 순간, 손이 겉면 쪽으로 다가온 빠르기만큼 세기(살살~세게, 소리 크기·밝기가 이어서 달라짐).
-///   1cm 넘게 떨어졌다 다시 닿아야 다음 소리
-/// - 문지르기: 머리를 테두리 아래 바깥 겉면에 댄 채 둘레를 따라 돌리면 노래(bowl_sing)가 차오름, 멈추면 잦아듦
-/// - 놓으면 그 빠르기로 떨어져 아래 가구 윗면·바닥(ground)에 눕힘 — 그릇에도 걸림. 좌표는 저장 좌표 (공간 뿌리 아래), 계산은 그릇 자리 기준
+/// 말렛은 동물 장난감처럼 집음(ToyTag, 이름 "bowlmallet"). 말렛은 두 점(자루 끝 E, 머리 H — 19cm 막대로 이어짐)으로 된 작은 물리 몸 (0.5.57):
+/// - 쥐고 있을 때: 쥔 자리(G)는 손을 부드럽게 따르고(손짓이 띄엄띄엄 와도 매 화면 이어서 — 0.5.56 툭툭 끊기며 순간 이동),
+///   머리는 G 둘레로 '바라는 기울기'에 용수철처럼 끌려가며 관성으로 뒤따라 휨 — 손을 휘두르면 머리가 늦게 따라와 손목을 친 듯 그릇에 닿음.
+///   바로 쥐면(손 추적) 바라는 기울기 = 망치 쥐듯 엄지 쪽, 멀리서 집으면 연필 쥐듯 아래·앞·몸 가운데 쪽.
+/// - 닿음: 머리(1.6cm)·자루 점들이 그릇 껍데기(옆모습 단면 부호 거리)·가구 윗면을 뚫지 못함(1/240초씩 나눠 계산). 머리가 그릇에 닿는 순간
+///   그 겉면 쪽 빠르기로 세기(살살~세게), 천 뭉치라 30%만 튕겨 나옴. 1cm 넘게 떨어졌다 다시 닿아야 다음 소리.
+/// - 문지르기: 머리를 테두리 아래 바깥 겉면에 댄 채 둘레를 따라 돌리면 노래(bowl_sing)가 차오름
+/// - 놓으면 두 점이 따로 떨어지며(머리가 더 무거움) 그릇·윗면·바닥에 걸려 구르다 눕힘 — 그릇 테두리에 걸치면 머리 쪽으로 기울어 미끄러져 내려옴
 @MainActor
 final class SingingBowl {
     let root = Entity()
@@ -23,12 +22,17 @@ final class SingingBowl {
     private let groundAt: (SIMD3<Float>) -> Float
     private let rest: Transform                 // 말렛 제자리
     private var held = false
-    private var falling = false
-    private var fallV = SIMD3<Float>(0, 0, 0)
-    private var lastWant: SIMD3<Float>?         // 손이 바라는 머리 자리 (지난 화면)
-    private var vel = SIMD3<Float>(0, 0, 0)     // 손이 바라는 머리 빠르기
+    private var sleeping = true                 // 놓여 멈춤 (계산 안 함)
+    private var E = SIMD3<Float>(0, 0, 0), H = SIMD3<Float>(0, 0, 0)      // 자루 끝·머리 (그릇 자리 기준)
+    private var Ev = SIMD3<Float>(0, 0, 0), Hv = SIMD3<Float>(0, 0, 0)
+    private var G = SIMD3<Float>(0, 0, 0)       // 쥔 자리 (부드럽게 따름)
+    private var Gv = SIMD3<Float>(0, 0, 0)
+    private var tgtG: SIMD3<Float>?             // 손이 바라는 쥔 자리
+    private var tgtA = SIMD3<Float>(0, -1, 0)   // 바라는 기울기
+    private var calm: Float = 0                 // 놓인 뒤 거의 안 움직인 시간
+    private var tidy: Float = 1                 // 그릇 위에 멈춘 말렛을 제자리로 옮기는 정도
+    private var tidyFrom = Transform()
     private var touching = false
-    private var holdQ: simd_quatf?
     private var t: Float = 0
     private var ring: Float = 0                 // 친 뒤 그릇이 아주 살짝 떨림
     private var sing: Float = 0                 // 문지른 노래 크기 (0~1)
@@ -39,11 +43,10 @@ final class SingingBowl {
     static let prof: [SIMD2<Float>] = [[0, 0.004], [0.045, 0.004], [0.062, 0.016], [0.076, 0.034], [0.084, 0.056], [0.087, 0.074],
                                        [0.0855, 0.078], [0.081, 0.077], [0.079, 0.058], [0.071, 0.036], [0.056, 0.019], [0.038, 0.011], [0, 0.009]]
     static let lift: Float = 0.022              // 방석 위로 뜬 높이
-    static let headAt: Float = 0.19            // 말렛 머리 가운데 (말렛 축 +x 따라)
-    static let headR: Float = 0.016             // 머리 반지름 (닿는 판정)
+    static let headAt: Float = 0.19            // 말렛 머리 가운데 (자루 끝에서)
+    static let headR: Float = 0.016             // 머리 반지름
+    static let stickR: Float = 0.009
     static let gripAt: Float = 0.07             // 쥐는 자리 (자루 끝에서)
-    /// 닿는 점 (말렛 축 위 자리, 반지름) — 자루 몇 점 + 머리 셋
-    static let probes: [(Float, Float)] = [(0.0, 0.009), (0.05, 0.009), (0.1, 0.009), (0.14, 0.009), (headAt - 0.022, 0.014), (headAt, headR), (headAt + 0.022, 0.014)]
 
     /// top: 가구 윗면 가운데 (저장 좌표), toMe: 그 자리에서 나를 향한 쪽(수평) — 말렛을 그릇 오른쪽 앞에 둠,
     /// ground: 그 자리(저장 좌표 xz)의 가구 윗면·바닥 높이(저장 좌표 y) — 놓은 말렛이 그 위에 떨어져 눕고, 가구 속으로 숨지 않게
@@ -126,88 +129,202 @@ final class SingingBowl {
         return groundAt(p + c) - c.y
     }
 
-    /// 집고 있음 (저장 좌표): grip 집은 자리, eye 눈 자리, right 오른쪽(수평), side 쥔 손(+1 오른손, -1 왼손)
+    /// 멀리서 집기 손짓으로 쥠 (저장 좌표): 연필 쥐듯 머리가 아래·앞·몸 가운데 쪽으로 (눈에서 옆모습이 보이게)
     func hold(grip: SIMD3<Float>, eye: SIMD3<Float>, right: SIMD3<Float>, side: Float, dt: Float) {
-        if !held { held = true; falling = false; lastWant = nil; touching = false; holdQ = nil }
-        // 연필 쥐듯: 머리가 아래(55%)·앞(45%)·몸 가운데 쪽(40%)으로 — 눈에서 옆모습이 보임
         var fw = grip - eye
         fw.y = 0
         fw = simd_length(fw) > 0.01 ? simd_normalize(fw) : SIMD3<Float>(0, 0, -1)
-        let ax = simd_normalize(SIMD3<Float>(0, -0.58, 0) + fw * 0.48 - right * side * 0.42)
-        holdAxis(grip: grip, axis: ax, dt: dt)
+        holdAxis(grip: grip, axis: simd_normalize(SIMD3<Float>(0, -0.58, 0) + fw * 0.48 - right * side * 0.42), dt: dt)
     }
 
-    /// 손으로 바로 쥐고 있음 (손 추적): grip 손바닥 가운데, axis 말렛이 뻗는 쪽 — 매 화면 손을 그대로 따름 (어긋나지 않게)
+    /// 쥔 자리·바라는 기울기를 받음 (저장 좌표). 실제 움직임은 tick 에서 매 화면 물리로
     func holdAxis(grip: SIMD3<Float>, axis: SIMD3<Float>, dt: Float) {
-        if !held { held = true; falling = false; lastWant = nil; touching = false; holdQ = nil }
-        let ax = simd_length(axis) > 0.01 ? simd_normalize(axis) : SIMD3<Float>(0, -1, 0)
-        let qWant = simd_quatf(from: SIMD3<Float>(1, 0, 0), to: ax)
-        let q = holdQ.map { simd_slerp($0, qWant, min(1, dt * 12)) } ?? qWant
-        holdQ = q
-        let g = grip - c
-        let base = g - q.act(SIMD3<Float>(Self.gripAt, 0, 0))                 // 말렛 자루 끝 자리 (바라는)
-        let want = base + q.act(SIMD3<Float>(Self.headAt, 0, 0))
-        if let lw = lastWant, dt > 0 { vel += ((want - lw) / dt - vel) * min(1, dt * 30) }
-        lastWant = want
-        // 지난 자리에서 바라는 자리까지 4mm씩 나눠 옮기며 닿으면 겉에서 멈춤
-        let from = mallet.transform
-        let move = base - from.translation
-        // 빠르게 휘둘러도 손을 놓치지 않게 한 화면 60cm까지 나눠 옮김 (0.5.54는 16cm에서 끊겨 빠르게 움직일수록 손과 점점 어긋났음)
-        let n = max(1, min(150, Int((simd_length(move) / 0.004).rounded(.up))))
-        var cur = from.translation
-        var hitN: SIMD3<Float>? = nil
-        var hitGap: Float = 1
-        for k in 1...n {
-            let tt = Float(k) / Float(n)
-            let qq = simd_slerp(from.rotation, q, tt)
-            var p = from.translation + move * tt
-            let (push, hn, gap) = collide(p, qq)
-            p += push
-            if gap < hitGap { hitGap = gap; hitN = hn }
-            cur = p
-            if simd_length(push) > 1e-5 {
-                // 닿았으면 남은 움직임 중 겉면을 파고드는 쪽은 버리고 미끄러짐만 (나머지는 다음 화면에)
-                break
-            }
+        if !held {
+            held = true
+            sleeping = false
+            tidy = 1
+            syncFromMallet()
+            G = E + simd_normalize(H - E) * Self.gripAt
+            Gv = .zero
+            touching = false
         }
-        mallet.transform = Transform(scale: .one, rotation: q, translation: cur)
-        let (push2, hn2, gap2) = collide(cur, q)
-        cur += push2
-        mallet.transform = Transform(scale: .one, rotation: q, translation: cur)
-        if gap2 < hitGap { hitGap = gap2; hitN = hn2 }
-        let head = cur + q.act(SIMD3<Float>(Self.headAt, 0, 0))
-        contact(n: hitN, gap: hitGap, at: head, dt: dt)
+        tgtG = grip - c
+        tgtA = simd_length(axis) > 0.01 ? simd_normalize(axis) : SIMD3<Float>(0, -1, 0)
     }
 
     func release() {
         guard held else { return }
         held = false
-        falling = true
-        fallV = vel * 0.6
-        lastWant = nil
-        touching = false
-        holdQ = nil
+        tgtG = nil
+        calm = 0
+        // 손이 움직이던 빠르기를 그대로 지니고 떨어짐
+        Ev = Gv; Hv = Hv * 0.5 + Gv * 0.5
     }
 
-    /// 말렛(자루 끝 자리 p, 돌림 q)의 닿는 점들을 그릇·윗면 밖으로: (밀어낼 만큼, 머리가 닿은 그릇 면 바깥 쪽, 머리와 그릇 겉면 틈)
-    private func collide(_ p: SIMD3<Float>, _ q: simd_quatf) -> (SIMD3<Float>, SIMD3<Float>?, Float) {
-        var push = SIMD3<Float>(0, 0, 0)
-        var headN: SIMD3<Float>? = nil
-        var headGap: Float = 1
-        for _ in 0..<3 {
-            var worst = SIMD3<Float>(0, 0, 0)
-            for (s, r) in Self.probes {
-                let x = p + push + q.act(SIMD3<Float>(s, 0, 0))
-                let (d, nrm) = Self.bowlDist(x)
-                if s == Self.headAt { headGap = min(headGap, d - r); if d - r < 0.03 { headN = nrm } }
-                if d < r, simd_length(nrm * (r - d)) > simd_length(worst) { worst = nrm * (r - d) }
-                let gy = groundL(x)
-                if x.y < gy + r, (gy + r - x.y) > simd_length(worst) { worst = SIMD3<Float>(0, gy + r - x.y, 0) }
-            }
-            if simd_length(worst) < 1e-5 { break }
-            push += worst
+    private func syncFromMallet() {
+        let tr = mallet.transform
+        E = tr.translation
+        H = tr.translation + tr.rotation.act(SIMD3<Float>(Self.headAt, 0, 0))
+    }
+
+    /// 한 점(반지름 r)을 그릇·윗면 밖으로: (밀어낼 만큼, 그릇에 닿았으면 그 바깥 쪽, 그릇 겉면까지 틈)
+    private func push(_ x: SIMD3<Float>, _ r: Float) -> (SIMD3<Float>, SIMD3<Float>?, Float, Bool) {
+        var p = SIMD3<Float>(0, 0, 0)
+        var n: SIMD3<Float>? = nil
+        let (d, nrm) = Self.bowlDist(x)
+        if d < r + 0.03 { n = nrm }
+        if d < r { p += nrm * (r - d) }
+        let gy = groundL(x + p)
+        var onGround = false
+        if x.y + p.y < gy + r { p.y += gy + r - (x.y + p.y); onGround = true }
+        return (p, n, d - r, onGround)
+    }
+
+    /// 머리와 자루 끝 사이 자루 점들이 뚫고 들어가면 두 점을 같이 밀어냄
+    private func stickPush() {
+        for k in 1...4 {
+            let u = Float(k) / 5
+            let x = E + (H - E) * u
+            let (p, _, _, _) = push(x, Self.stickR)
+            if simd_length(p) > 1e-6 { E += p * (1 - u) * 1.6; H += p * u * 1.6 }
         }
-        return (push, headN, headGap)
+    }
+
+    private func rod() {
+        let d = H - E
+        let l = simd_length(d)
+        guard l > 1e-5 else { return }
+        let corr = (l - Self.headAt) / l
+        // 머리가 자루보다 무거움(2:1) — 머리 쪽이 덜 움직임
+        E += d * corr * (2.0 / 3.0)
+        H -= d * corr * (1.0 / 3.0)
+    }
+
+    func tick(_ dt: Float) {
+        t += dt
+        let fdt = min(dt, 0.05)
+        if held, let tg = tgtG {
+            let n = max(1, Int((fdt / (1.0 / 240)).rounded(.up)))
+            let h = fdt / Float(n)
+            var hitN: SIMD3<Float>? = nil, hitGap: Float = 1
+            for _ in 0..<n {
+                // 쥔 자리: 손을 30ms 늦게 부드럽게 따름 (손짓이 띄엄띄엄 와도 매 화면 이어서)
+                let g0 = G
+                G += (tg - G) * min(1, h / 0.03)
+                Gv = (G - g0) / h
+                // 머리: 바라는 자리(쥔 자리 + 기울기)로 용수철처럼 끌림 + 관성 (감쇠 0.7)
+                let want = G + tgtA * (Self.headAt - Self.gripAt)
+                let w: Float = 26
+                let acc = (want - H) * (w * w) - (Hv - Gv) * (2 * 0.7 * w)
+                Hv += acc * h
+                H += Hv * h
+                // 막대: 머리는 쥔 자리에서 늘 12cm
+                var gh = H - G
+                let gl = simd_length(gh)
+                if gl > 1e-5 { gh /= gl } else { gh = tgtA }
+                H = G + gh * (Self.headAt - Self.gripAt)
+                E = G - gh * Self.gripAt
+                // 머리가 그릇·윗면에 닿음: 밖으로 밀고, 그릇 쪽으로 가던 빠르기는 30%만 튕김
+                let (p, nrm, gap, _) = push(H, Self.headR)
+                if gap < hitGap { hitGap = gap; hitN = nrm }
+                if simd_length(p) > 1e-6 {
+                    let pn = simd_normalize(p)
+                    let into = -simd_dot(Hv - Gv, pn)
+                    if let n2 = nrm, !touching, gap <= 0.002 {
+                        let sp = -simd_dot(Hv, n2)
+                        touching = true
+                        if sp > 0.05 { strike(sp) }
+                    }
+                    H += p
+                    if into > 0 { Hv += pn * into * 1.3 }
+                }
+                // 자루가 그릇·윗면을 뚫으면 쥔 자리째 밀어냄 (손이 그릇 속으로 들어가도 말렛은 겉에 머묾)
+                let e0 = E, h0 = H
+                stickPush()
+                let (pe, _, _, _) = push(E, Self.stickR)
+                E += pe
+                if simd_length(E - e0) > 1e-6 || simd_length(H - h0) > 1e-6 {
+                    let gNew = E + simd_normalize(H - E) * Self.gripAt
+                    G = gNew
+                }
+                if gap > 0.01 { touching = false }
+            }
+            rubCheck(hitN, hitGap, fdt)
+            place()
+        } else if !sleeping && fdt > 0 {
+            // 놓은 말렛: 두 점이 떨어지고 막대로 이어짐 (Verlet 비슷하게 1/240초씩)
+            let n = max(1, Int((fdt / (1.0 / 240)).rounded(.up)))
+            let h = fdt / Float(n)
+            for _ in 0..<n {
+                Ev.y -= 9.8 * h; Hv.y -= 9.8 * h
+                // 거의 곧게 선 채 한 점으로 닿으면 쓰러짐 (완벽히 균형 잡혀 서 있지 않게)
+                let ax = simd_normalize(H - E)
+                if abs(ax.y) > 0.85 {
+                    var hz = SIMD3<Float>(ax.x, 0, ax.z)
+                    hz = simd_length(hz) > 1e-4 ? simd_normalize(hz) : SIMD3<Float>(0.7, 0, 0.7)
+                    if ax.y > 0 { Hv += hz * 0.6 * h } else { Ev -= hz * 0.6 * h }
+                }
+                let e0 = E, h0 = H
+                E += Ev * h; H += Hv * h
+                for _ in 0..<2 {
+                    rod()
+                    let (pe, _, _, ge) = push(E, Self.stickR)
+                    let (ph, nh, gap, gh) = push(H, Self.headR)
+                    E += pe; H += ph
+                    stickPush()
+                    // 닿은 점은 미끄러짐을 줄임 (마찰), 그릇에 닿은 머리는 바깥으로 살짝 굴러 내려감
+                    if let nn = nh, gap < 0.002, nn.y > 0.2 { Hv += SIMD3<Float>(nn.x, 0, nn.z) * 0.02 }
+                    _ = ge; _ = gh
+                }
+                // 빠르기는 실제로 옮겨진 만큼 (부딪혀 막힌 쪽은 사라짐) + 윗면·바닥에 닿은 점은 마찰로 미끄러짐이 줄어듦
+                Ev = (E - e0) / h; Hv = (H - h0) / h
+                let k = exp(-10 * h)
+                if E.y <= groundL(E) + Self.stickR + 0.002 { Ev.x *= k; Ev.z *= k }
+                if H.y <= groundL(H) + Self.headR + 0.002 { Hv.x *= k; Hv.z *= k }
+            }
+            let still = simd_length(Ev) < 0.03 && simd_length(Hv) < 0.03
+            calm = still ? calm + fdt : 0
+            if calm > 0.4 {
+                sleeping = true; Ev = .zero; Hv = .zero
+                // 그릇 위·속에 걸쳐 멈췄으면 그릇 옆 제자리로 내려놓음 (그릇 위에 말렛이 얹혀 있지 않게)
+                func onBowl(_ x: SIMD3<Float>) -> Bool { simd_length(SIMD2<Float>(x.x, x.z)) < 0.11 && x.y < Self.lift + 0.12 }
+                if onBowl(E) || onBowl(H) || onBowl((E + H) / 2) { tidy = 0; tidyFrom = mallet.transform }
+            }
+            place()
+            if sing > 0 { sing = max(0, sing - dt * 0.6); updateSing() }
+        } else if tidy < 1 {
+            tidy = min(1, tidy + dt / 0.6)
+            let k = tidy * tidy * (3 - 2 * tidy)
+            mallet.transform = Transform(scale: .one, rotation: simd_slerp(tidyFrom.rotation, rest.rotation, k),
+                                         translation: tidyFrom.translation + (rest.translation - tidyFrom.translation) * k)
+        } else if sing > 0 {
+            sing = max(0, sing - dt * 0.6); updateSing()
+        }
+        // 친 뒤 아주 살짝 떨림 (보일 듯 말 듯)
+        if ring > 0.001 {
+            ring *= exp(-dt * 1.2)
+            let w = 1 + 0.004 * ring * sin(t * 2 * .pi * 9)
+            bowl.scale = SIMD3<Float>(w, 1, 2 - w)
+        } else if bowl.scale != .one { bowl.scale = .one }
+    }
+
+    /// 두 점으로 말렛 엔티티를 놓음 (자루 끝이 원점, 축 +x 가 머리 쪽)
+    private func place() {
+        let d = H - E
+        let ax = simd_length(d) > 1e-5 ? d / simd_length(d) : SIMD3<Float>(1, 0, 0)
+        mallet.transform = Transform(scale: .one, rotation: simd_quatf(from: SIMD3<Float>(1, 0, 0), to: ax), translation: E)
+    }
+
+    /// 문지르기: 머리가 테두리 아래 바깥 겉면에 닿은 채 겉면을 따라 움직이면 노래가 차오름
+    private func rubCheck(_ n: SIMD3<Float>?, _ gap: Float, _ dt: Float) {
+        var rubbing = false
+        if let n, gap <= 0.003 {
+            let y = H.y - Self.lift
+            let tang = Hv - n * simd_dot(Hv, n)
+            if abs(n.y) < 0.6 && y > 0.045 && simd_length(tang) > 0.06 { rubbing = true }
+        }
+        sing = rubbing ? min(1, sing + dt * 0.35) : max(0, sing - dt * 0.6)
+        updateSing()
     }
 
     /// 점(그릇 자리 기준)에서 그릇 껍데기까지 부호 있는 거리와 바깥 쪽 방향
@@ -216,25 +333,6 @@ final class SingingBowl {
         let radial = rxz > 1e-4 ? SIMD3<Float>(x.x / rxz, 0, x.z / rxz) : SIMD3<Float>(1, 0, 0)
         let (sd, nrm) = sdProfile(SIMD2<Float>(rxz, x.y - lift))
         return (sd, simd_normalize(radial * nrm.x + SIMD3<Float>(0, nrm.y, 0)))
-    }
-
-    /// 닿음 처리: 떨어져 있다가 닿는 순간 치는 소리, 테두리 아래 겉면에 댄 채 둘레로 돌리면 노래
-    private func contact(n: SIMD3<Float>?, gap: Float, at head: SIMD3<Float>, dt: Float) {
-        var rubbing = false
-        if let n, gap <= 0.003 {
-            let into = -simd_dot(vel, n)                             // 손이 겉면 쪽으로 다가온 빠르기
-            if !touching {
-                touching = true
-                if into > 0.05 { strike(into) }
-            }
-            let y = head.y - Self.lift
-            let tang = vel - n * simd_dot(vel, n)
-            if abs(n.y) < 0.6 && y > 0.045 && simd_length(tang) > 0.06 { rubbing = true }
-        } else if gap > 0.01 {
-            touching = false
-        }
-        sing = rubbing ? min(1, sing + dt * 0.35) : max(0, sing - dt * 0.6)
-        updateSing()
     }
 
     private func strike(_ speed: Float) {
@@ -270,52 +368,6 @@ final class SingingBowl {
             e.removeFromParent()
             singE = nil
         }
-    }
-
-    func tick(_ dt: Float) {
-        t += dt
-        if !held && falling && dt > 0 {
-            // 놓은 말렛: 그 빠르기로 떨어짐 (나눠 옮기며 그릇·가구 윗면·바닥에 걸림). 아래가 막히면 눕힘
-            var tr = mallet.transform
-            fallV.y -= 9.8 * dt
-            let ax = tr.rotation.act(SIMD3<Float>(1, 0, 0))
-            var flat = SIMD3<Float>(ax.x, 0, ax.z)
-            flat = simd_length(flat) > 0.05 ? simd_normalize(flat) : SIMD3<Float>(1, 0, 0)
-            let qFlat = simd_quatf(from: SIMD3<Float>(1, 0, 0), to: flat)
-            let move = fallV * dt
-            let n = max(1, min(30, Int((simd_length(move) / 0.004).rounded(.up))))
-            var landed = false
-            for _ in 0..<n {
-                tr.rotation = simd_slerp(tr.rotation, qFlat, min(1, dt * 6 / Float(n)))
-                var p = tr.translation + move / Float(n)
-                let (push, _, _) = collide(p, tr.rotation)
-                p += push
-                tr.translation = p
-                if push.y > 1e-5 { landed = true; break }
-                if simd_length(push) > 1e-5 { fallV -= simd_normalize(push) * simd_dot(fallV, simd_normalize(push)) }
-            }
-            if landed {
-                fallV.x *= 0.3; fallV.z *= 0.3
-                fallV.y = 0
-                tr.rotation = simd_slerp(tr.rotation, qFlat, min(1, dt * 8))
-                // 거의 멈췄고 누웠으면 끝
-                let a2 = tr.rotation.act(SIMD3<Float>(1, 0, 0))
-                if simd_length(SIMD2<Float>(fallV.x, fallV.z)) < 0.02 && abs(a2.y) < 0.05 {
-                    tr.rotation = qFlat
-                    let (push, _, _) = collide(tr.translation, tr.rotation)
-                    tr.translation += push
-                    falling = false
-                }
-            }
-            mallet.transform = tr
-        }
-        if !held { if sing > 0 { sing = max(0, sing - dt * 0.6); updateSing() } }
-        // 친 뒤 아주 살짝 떨림 (보일 듯 말 듯)
-        if ring > 0.001 {
-            ring *= exp(-dt * 1.2)
-            let w = 1 + 0.004 * ring * sin(t * 2 * .pi * 9)
-            bowl.scale = SIMD3<Float>(w, 1, 2 - w)
-        } else if bowl.scale != .one { bowl.scale = .one }
     }
 
     /// 옆모습 단면(닫힌 다각형: 바깥 → 테두리 → 안쪽 → 가운데 축)까지 부호 있는 거리(안 = 음수)와 바깥 쪽 방향(반지름, 높이)

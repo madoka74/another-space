@@ -3658,7 +3658,11 @@ final class RoomWorld {
             if waterOff > 6 { waterOff -= 6 }
             w.position = SIMD3<Float>(waterOff, 0, waterOff * 0.4)
         }
-        jelly?.tick(dt)
+        if let j = jelly {
+            j.bodies = blanky?.walkers ?? []
+            j.birds = gulls?.positions ?? []
+            j.tick(dt)
+        }
         neon?.tick(dt)
         for i in flows.indices {
             var f = flows[i]
