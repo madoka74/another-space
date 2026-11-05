@@ -112,7 +112,12 @@ private struct ExploreHud: View {
                 .font(.body)
                 // 성능 (메뉴를 열었을 때만 작게): 화면 갱신 수와 앱 계산 시간·나눔 — 두 겹 보임(45/초)의 원인을 재서 찾기 위함
                 if let pl = s.perfLine {
-                    Text(pl).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
+                    HStack(spacing: 10) {
+                        Text(pl).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
+                        // 그리기 시험 (원인 찾기): 누를 때마다 한 가지씩 끄고, 화면 갱신이 90 가까이 오르는 것을 찾음
+                        Button { s.nextDrawTest() } label: { Text("시험: " + s.drawTestName).font(.caption2) }
+                            .buttonStyle(.bordered).controlSize(.mini)
+                    }
                 }
             }
         }
@@ -272,6 +277,8 @@ final class ExploreSession {
     var docent: DocentState?        // 지금 펼친 그림 설명
     var starPick: Constellation?    // 지금 펼친 별자리 정보판
     var perfLine: String?           // 메뉴판 맨 아래 성능 한 줄 (2초마다)
+    var drawTest = 0                // 그리기 시험 (0 보통, 1 하늘 세계 끔, 2 지금 방 말고 끔, 3 가구 블록 끔, 4 눈·비·입자 끔)
+    var drawTestName: String { ["보통", "하늘 세계 끔", "다른 방 끔", "가구 끔", "입자 끔"][drawTest] }
 
     let root = Entity()
     @ObservationIgnored var updateSub: EventSubscription?
@@ -787,7 +794,7 @@ final class ExploreSession {
         // 문간 35cm 안이면 그 문 양쪽 방 모두 (문간을 지나는 동안 양쪽 울타리 조각이 눈 바로 곁에 있음)
         if let L = layout { for i in bodyNearDoors where i < L.doors.count { here.insert(L.doors[i].roomA); here.insert(L.doors[i].roomB) } }
         for (id, w) in worlds {
-            let on = vis.contains(id)
+            let on = drawTest == 2 ? id == current : vis.contains(id)       // 그리기 시험: 지금 방만
             if w.local.isEnabled != on { w.local.isEnabled = on }
             w.hideBarriers(near: here)
         }
@@ -1077,6 +1084,31 @@ final class ExploreSession {
     }
 
     /// 안내판 닫기 (X 버튼·테마 닫기)
+    /// 그리기 시험: 화면 갱신(초당)을 떨어뜨리는 것을 하나씩 꺼 봄 — 앱 계산이 4ms(11ms 마감의 절반 밑)인데도 45라,
+    /// 원인은 그리기(RealityKit) 쪽. 어느 것을 껐을 때 90 가까이 오르는지로 원인을 가림
+    @ObservationIgnored private var testOff: [Entity] = []
+    func nextDrawTest() {
+        lastUITap = t
+        drawTest = (drawTest + 1) % 5
+        applyDrawTest()
+    }
+    private func applyDrawTest() {
+        for e in testOff { e.isEnabled = true }
+        testOff = []
+        func off(_ e: Entity?) { if let e, e.isEnabled { e.isEnabled = false; testOff.append(e) } }
+        switch drawTest {
+        case 1: for (_, w) in worlds { off(w.world) }
+        case 3: off(vox?.root)
+        case 4:
+            func walk(_ e: Entity) {
+                if e.components[ParticleEmitterComponent.self] != nil { off(e) } else { for c in e.children { walk(c) } }
+            }
+            walk(spaceRoot)
+        default: break
+        }
+        updateRoomVisibility()
+    }
+
     func closeHud() {
         lastUITap = t
         hudMenu = false
