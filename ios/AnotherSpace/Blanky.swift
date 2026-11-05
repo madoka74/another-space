@@ -338,6 +338,7 @@ final class BlankySkin {
     private let S: BlankyMesh.Skin
     private let grow: Float
     private(set) var hand = SIMD3<Float>(0, 0, 0)              // 오른손 쥐는 자리 (등뼈 기준)
+    private var buf: [BKVert] = [], hbuf: [BKVert] = []          // 매 화면 새로 만들지 않고 다시 씀
 
     init?(_ S: BlankyMesh.Skin, material: RealityKit.Material, grow: Float) {
         self.S = S
@@ -379,39 +380,66 @@ final class BlankySkin {
         let Re = R[1][BlankyMesh.M] * simd_matrix3x3(simd_quatf(angle: 0.1, axis: [0, 0, 1]))
         hand = roots[1] + P[1][BlankyMesh.M] + Re * SIMD3<Float>(0, -0.05, 0)
         let n = S.rel.count
-        var main = [BKVert](repeating: BKVert(p: .zero, uv: .zero), count: n)
-        var out = [BKVert](repeating: BKVert(p: .zero, uv: .zero), count: hull == nil ? 0 : n)
+        if buf.count != n { buf = [BKVert](repeating: BKVert(p: .zero, uv: .zero), count: n) }
+        if hull != nil && hbuf.count != n { hbuf = [BKVert](repeating: BKVert(p: .zero, uv: .zero), count: n) }
         let lt = BlankyMesh.light, gw = grow
-        for v in 0..<n {
-            var pos = Rs * S.rel[v]
-            var ns = S.nrm[v]                                   // 등뼈 기준 법선 (그늘은 이것으로 — 움직이지 않는 몸과 같게)
-            let w = S.w[v]
-            if w > 0 {
-                let k = Int(S.limb[v])
-                let (pk, rk) = BlankyMesh.at(P[k], R[k], Int(S.seg[v]), S.segT[v])
-                var lp = pk + rk * S.loc[v]
-                var ln = rk * S.locN[v]
-                if k < 2 {
-                    lp = Rs * (roots[k] + lp)                   // 팔: 등뼈 기준 → 골반 기준
-                } else {
-                    lp = roots[k] + lp                          // 다리: 골반 기준
-                    ln = RsT * ln                               // 그늘용 등뼈 기준 법선
-                }
-                pos = pos * (1 - w) + lp * w
-                let nb = ns * (1 - w) + ln * w
-                let l = simd_length(nb)
-                if l > 1e-6 { ns = nb / l }
+        // 팔다리 곡선 칸마다 자리·돌림과 다음 칸까지의 차이를 한 번만 (점마다 다시 빼지 않게) — 0.5.58까지는 점마다 칸 둘을 꺼내 섞고
+        // 배열을 새로 만들어 블랭키씨 한 명이 매 화면 1ms 넘게 걸렸음 (바다 세계 4ms의 대부분)
+        let M = BlankyMesh.M
+        var segP = [SIMD3<Float>](repeating: .zero, count: 4 * M), segDP = segP
+        var segR = [simd_float3x3](repeating: simd_float3x3(1), count: 4 * M), segDR = segR
+        for k in 0..<4 {
+            for i in 0..<M {
+                let j = k * M + i
+                segP[j] = (k < 2 ? roots[k] : roots[k]) + P[k][i]
+                segDP[j] = P[k][i + 1] - P[k][i]
+                segR[j] = R[k][i]
+                segDR[j] = R[k][i + 1] - R[k][i]
             }
-            let sh = BlankyMesh.shadeOf(ns, lt)
-            main[v] = BKVert(p: pos, uv: SIMD2<Float>(sh, 0.5))
-            if gw > 0 { out[v] = BKVert(p: pos + Rs * ns * gw, uv: SIMD2<Float>(sh, 0.5)) }
         }
-        let a = main
+        let hasHull = hull != nil && gw > 0
+        S.rel.withUnsafeBufferPointer { rel in
+        S.nrm.withUnsafeBufferPointer { nrm in
+        S.w.withUnsafeBufferPointer { wt in
+        S.limb.withUnsafeBufferPointer { lb in
+        S.seg.withUnsafeBufferPointer { sg in
+        S.segT.withUnsafeBufferPointer { st in
+        S.loc.withUnsafeBufferPointer { loc in
+        S.locN.withUnsafeBufferPointer { locN in
+        buf.withUnsafeMutableBufferPointer { out in
+        hbuf.withUnsafeMutableBufferPointer { hout in
+            for v in 0..<n {
+                var pos = Rs * rel[v]
+                var ns = nrm[v]                                   // 등뼈 기준 법선 (그늘은 이것으로 — 움직이지 않는 몸과 같게)
+                let w = wt[v]
+                if w > 0 {
+                    let k = Int(lb[v])
+                    let j = k * M + Int(sg[v])
+                    let tt = st[v]
+                    let rk = segR[j] + segDR[j] * tt
+                    var lp = segP[j] + segDP[j] * tt + rk * loc[v]
+                    var ln = rk * locN[v]
+                    if k < 2 {
+                        lp = Rs * lp                                // 팔: 등뼈 기준 → 골반 기준
+                    } else {
+                        ln = RsT * ln                               // 다리: 그늘용 등뼈 기준 법선
+                    }
+                    pos = pos * (1 - w) + lp * w
+                    let nb = ns * (1 - w) + ln * w
+                    let l = simd_length(nb)
+                    if l > 1e-6 { ns = nb / l }
+                }
+                let sh = BlankyMesh.shadeOf(ns, lt)
+                out[v] = BKVert(p: pos, uv: SIMD2<Float>(sh, 0.5))
+                if hasHull { hout[v] = BKVert(p: pos + Rs * ns * gw, uv: SIMD2<Float>(sh, 0.5)) }
+            }
+        }}}}}}}}}}
+        let a = buf
         mesh.withUnsafeMutableBytes(bufferIndex: 0) { raw in
             a.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
         }
         if let h = hull {
-            let b = out
+            let b = hbuf
             h.0.withUnsafeMutableBytes(bufferIndex: 0) { raw in
                 b.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
             }
@@ -605,13 +633,17 @@ final class BlankyFigure {
     /// 내 눈 자리(저장 좌표) — 멀리 있는 블랭키씨는 자세를 덜 자주 다시 계산 (한 명마다 1만 5천 점을 매 화면 휘어 앱 계산을 많이 먹음)
     static var viewer: SIMD3<Float>?
     private var applyN = 0
+    private var lastApply: CFTimeInterval = 0
     func apply(_ p: Pose) {
-        // 6m 밖은 2화면에 한 번, 12m 밖은 3화면에 한 번 (자리 옮김은 부르는 쪽이 매 화면 — 몸 전체가 같이 늦으니 이음새는 생기지 않음)
+        // 멀수록 자세를 덜 자주 (자리 옮김은 부르는 쪽이 매 화면 — 몸 전체가 같이 늦으니 이음새는 생기지 않음)
+        // 시간으로 나눔: 3m 밖은 1초에 30번, 7m 밖은 20번, 12m 밖은 15번까지만 (화면 갱신이 45여도 걸음이 끊겨 보이지 않을 만큼)
         if let v = Self.viewer {
             let d = simd_distance(SIMD2<Float>(root.position.x, root.position.z), SIMD2<Float>(v.x, v.z))
-            let every = d > 12 ? 3 : (d > 6 ? 2 : 1)
+            let gap: CFTimeInterval = d > 12 ? 1.0 / 15 : (d > 7 ? 1.0 / 20 : (d > 3 ? 1.0 / 30 : 0))
+            let now = CACurrentMediaTime()
             applyN += 1
-            if applyN > 1 && applyN % every != 0 { return }            // 처음 한 번은 꼭 (움직이지 않는 세계의 앉은 자세 등)
+            if applyN > 1 && now - lastApply < gap { return }            // 처음 한 번은 꼭 (움직이지 않는 세계의 앉은 자세 등)
+            lastApply = now
         }
         pelvis.position = SIMD3<Float>(p.sway.x, BlankyMesh.hipY + p.lift, p.sway.y)
         pelvis.orientation = BK.ry(p.pelvisYaw) * BK.rz(p.pelvisRoll)

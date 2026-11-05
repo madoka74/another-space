@@ -397,6 +397,8 @@ final class ExploreSession {
     @ObservationIgnored private var themeQuiet: Float = 0     // 테마를 바꾼 직후엔 알림판을 띄우지 않음
     @ObservationIgnored private var badgeT: Float = 0
     @ObservationIgnored private var decorT: Float = 0
+    @ObservationIgnored private var decorVer = -1
+    @ObservationIgnored private var decorRoom = -1
     @ObservationIgnored private let ar = ARKitSession()
     @ObservationIgnored private var world: WorldTrackingProvider?
     @ObservationIgnored private var data: SpaceData?
@@ -438,7 +440,12 @@ final class ExploreSession {
     @ObservationIgnored private var perfT: Float = 0
     @ObservationIgnored private var perfAcc: [String: Double] = [:]
     @ObservationIgnored private var perfMax: Double = 0
-    private func perf(_ k: String, _ t0: CFTimeInterval) { perfAcc[k, default: 0] += CACurrentMediaTime() - t0 }
+    @ObservationIgnored private var perfPeak: [String: Double] = [:]
+    private func perf(_ k: String, _ t0: CFTimeInterval) {
+        let e = CACurrentMediaTime() - t0
+        perfAcc[k, default: 0] += e
+        perfPeak[k] = max(perfPeak[k] ?? 0, e)
+    }
     @ObservationIgnored private var buildTimer: Float = 0
     @ObservationIgnored private var nextEvent: Float = 6
     @ObservationIgnored private var nextThunder: Float = 8
@@ -1385,9 +1392,12 @@ final class ExploreSession {
                 if hudMenu {
                     let n = Double(max(1, perfN))
                     func ms(_ k: String) -> String { String(format: "%.1f", (perfAcc[k] ?? 0) / n * 1000) }
-                    perfLine = "화면 갱신 \(Int((Float(perfN) / perfT).rounded()))/초 · 앱 \(ms("all"))ms(최대 \(String(format: "%.0f", perfMax * 1000))) · 문 \(ms("door")) · 그물 \(ms("mesh")) · 가구 \(ms("vox")) · 세계 \(ms("world")) · 블랭키씨 \(ms("blanky")) · 소품 \(ms("prop"))"
+                    let names = ["door": "문", "mesh": "그물", "vox": "가구", "world": "세계", "blanky": "블랭키씨", "prop": "소품"]
+                    let pk = perfPeak.max { $0.value < $1.value }
+                    let peak = pk.map { " \(names[$0.key] ?? $0.key) \(String(format: "%.0f", $0.value * 1000))" } ?? ""
+                    perfLine = "화면 갱신 \(Int((Float(perfN) / perfT).rounded()))/초 · 앱 \(ms("all"))ms(최대 \(String(format: "%.0f", perfMax * 1000))\(peak)) · 문 \(ms("door")) · 그물 \(ms("mesh")) · 가구 \(ms("vox")) · 세계 \(ms("world")) · 블랭키씨 \(ms("blanky")) · 소품 \(ms("prop"))"
                 } else if perfLine != nil { perfLine = nil }
-                perfN = 0; perfT = 0; perfAcc = [:]; perfMax = 0
+                perfN = 0; perfT = 0; perfAcc = [:]; perfMax = 0; perfPeak = [:]
             }
         }
         t += dt
@@ -3394,7 +3404,10 @@ final class ExploreSession {
         card.isEnabled = docentShow > 0.02
         for (_, w) in worlds { w.tickImmerse(dt) }
         decorT += dt
-        if decorT > 3, let w = worlds[current], let v = vox {
+        // 가구가 바뀌었을 때만 (3초마다 늘 다시 놓으면 집 전체 가구 칸을 두 번 훑고 개울 그물을 다시 만들어 잠깐씩 크게 멈칫했음)
+        if decorT > 3, let w = worlds[current], let v = vox, v.version != decorVer || current != decorRoom {
+            decorVer = v.version
+            decorRoom = current
             decorT = 0
             w.recheckDecor(blocked: v.blockedCells(minH: 0.2), tall: v.blockedCells(minH: 1.0))
         }

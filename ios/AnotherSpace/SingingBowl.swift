@@ -33,6 +33,7 @@ final class SingingBowl {
     private var tidy: Float = 1                 // 그릇 위에 멈춘 말렛을 제자리로 옮기는 정도
     private var tidyFrom = Transform()
     private var touching = false
+    private var contactN: SIMD3<Float>?         // 닿아 있는 그릇 겉면의 바깥 쪽
     private var t: Float = 0
     private var ring: Float = 0                 // 친 뒤 그릇이 아주 살짝 떨림
     private var sing: Float = 0                 // 문지른 노래 크기 (0~1)
@@ -232,7 +233,18 @@ final class SingingBowl {
             for _ in 0..<n {
                 // 쥔 자리: 손을 30ms 늦게 부드럽게 따름 (손짓이 띄엄띄엄 와도 매 화면 이어서)
                 let g0 = G
-                G += (tg - G) * min(1, h / 0.03)
+                var dG = (tg - G) * min(1, h / 0.03)
+                // 그릇에 닿아 있는 동안: 손이 그릇 쪽으로 밀면 말렛은 그 자리에 멈춤(마찰 1.2) — 미는 힘보다 옆으로 크게 움직일 때만 미끄러짐.
+                // 0.5.58은 닿은 뒤에도 손을 따라 겉면을 미끄러져 휙 지나갔음 (치고 멈추는 것과 스쳐 지나가는 것이 같아 보임)
+                if touching, let cn = contactN {
+                    let into = -simd_dot(dG, cn)
+                    if into > 0 {
+                        let tang = dG + cn * into
+                        let tl = simd_length(tang)
+                        dG = tl <= 1.2 * into ? .zero : tang * (1 - 1.2 * into / tl)
+                    }
+                }
+                G += dG
                 Gv = (G - g0) / h
                 // 머리: 바라는 자리(쥔 자리 + 기울기)로 용수철처럼 끌림 + 관성 (감쇠 0.7)
                 let want = G + tgtA * (Self.headAt - Self.gripAt)
@@ -251,6 +263,7 @@ final class SingingBowl {
                 // 머리가 그릇·윗면에 닿음: 밖으로 밀고, 그릇 쪽으로 가던 빠르기는 30%만 튕김
                 let (p, nrm, gap, _) = push(H, Self.headR)
                 if gap < hitGap { hitGap = gap; hitN = nrm }
+                if gap <= 0.003, let n2 = nrm { contactN = n2 } else if gap > 0.01 { contactN = nil }
                 if simd_length(p) > 1e-6 {
                     let pn = simd_normalize(p)
                     let into = -simd_dot(Hv - Gv, pn)

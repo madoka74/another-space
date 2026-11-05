@@ -549,7 +549,10 @@ final class VoxelWorld {
     }
 
     /// 그 기둥의 칸 (칸 가장자리면 옆 칸도 — 옆면·외톨이 판단이 이웃에 따라 바뀜)
+    /// 보이는 가구가 바뀔 때마다 늘어남 (가구에 맞춰 다시 놓는 일 — 나무·개울 등 — 을 바뀌었을 때만 하게)
+    private(set) var version = 0
     private func markDirty(_ k: Int64) {
+        version &+= 1
         let (u, v) = Self.uv(k)
         for du in -1...1 { for dv in -1...1 { dirty.insert(Vox.chunkKey(Vox.fdiv(u + du), Vox.fdiv(v + dv))) } }
     }
