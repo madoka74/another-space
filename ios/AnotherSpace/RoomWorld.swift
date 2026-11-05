@@ -1791,6 +1791,9 @@ final class RoomWorld {
     private var houseRects: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, Float, Float)] = []      // 가운데, 앞, 옆, 반폭, 반깊이
     private var houseDoors: [(door: SIMD3<Float>, out: SIMD3<Float>)] = []
     private var blanky: BlankyCrowd?          // 세운 나무 (자리, 폭) — 집이 나무와 겹치지 않게
+    /// 날아다니는 것(갈매기)이 뚫고 지나가지 않게 비켜 갈 것: 줄기(아래·위 끝, 반지름)와 잎·바위 덩어리(가운데, 가로 반지름, 세로 반지름)
+    private(set) var flyCaps: [(SIMD3<Float>, SIMD3<Float>, Float)] = []
+    private(set) var flyBlobs: [(SIMD3<Float>, Float, Float)] = []
     private var crowns: [(SIMD3<Float>, Float, Float)] = []      // 세운 나무 (뿌리, 높이, 폭) — 카페 가로수 낙엽
     private var villageWins: [(e: ModelEntity, next: Float, on: Bool)] = []
     private var winOnMat: RealityKit.Material?
@@ -2859,6 +2862,15 @@ final class RoomWorld {
             list.sort { simd_distance($0.0, center) > simd_distance($1.0, center) }
             treeSpots += list.map { ($0.0, $0.2) }
             crowns += list.map { ($0.0, $0.1, $0.2) }
+            // 새가 비켜 갈 나무 (야자는 꼭대기가 한쪽으로 휘어 아래 입체 나무에서 실제 꼭대기로 다시 적음; 선 그림·다른 나무는 곧게 선 것으로)
+            if set.tex != "tree_twisted" || lineMode {
+                for (p, h, w, _) in list {
+                    let palm = set.tex == "tree_twisted"
+                    flyCaps.append((p, p + SIMD3<Float>(0, h, 0), h * 0.035))
+                    if palm { flyBlobs.append((p + SIMD3<Float>(0, h * 0.95, 0), h * 0.72, h * 0.3)) }     // 휜 쪽을 모르므로 넉넉히
+                    else { flyBlobs.append((p + SIMD3<Float>(0, h * 0.62, 0), w * 0.55, h * 0.42)) }
+                }
+            }
             // 선 그림: 잎 판 대신 흰 덩어리 수관·줄기 + 다른 물체와 같은 펜 굵기 외곽선 (잎 판 윤곽 그림은 멀면 너무 가늘고 굵기가 제각각이었음)
             if lineMode {
                 var paperG = Geo(), hullG = Geo()
@@ -2876,7 +2888,11 @@ final class RoomWorld {
             for (p, h, w, _) in list {
                 switch set.tex {
                 case "tree_pine": Geo.pineTree(&trunks, &leaves, at: p, height: h, width: w, using: &g)
-                case "tree_twisted": Geo.palmTree(&trunks, &leaves, at: p, height: h, width: w, using: &g)
+                case "tree_twisted":
+                    let top = Geo.palmTree(&trunks, &leaves, at: p, height: h, width: w, using: &g)
+                    // 줄기(휜 줄기 가운데가 조금 더 휘므로 반지름 넉넉히) + 꼭대기에서 사방 0.5h 뻗어 처지는 잎
+                    flyCaps.append((p, top, h * 0.035 + h * 0.04))
+                    flyBlobs.append((top - SIMD3<Float>(0, h * 0.05, 0), h * 0.5, h * 0.25))
                 default: Geo.broadTree(&trunks, &leaves, at: p, height: h, width: w, using: &g)
                 }
             }
@@ -2908,7 +2924,7 @@ final class RoomWorld {
                     let p = around((Float(i) + Float.random(in: 0...0.9, using: &g)) / Float(rk.count), dd, rec, floorY)
                     var size = Float.random(in: rk.size, using: &g)
                     if room.place == "valley" { size = min(size, 0.35 + dd * 0.12) }      // 계곡: 가까운 바위는 낮게 (낮춘 둑 너머 풍경을 가리지 않게)
-                    if roundFree(p, size * 1.2 + 0.15) && riverGap(p) > size * 0.7 { geo.rock(at: p, size: size, using: &g); rockSpots.append((p, size)); break }
+                    if roundFree(p, size * 1.2 + 0.15) && riverGap(p) > size * 0.7 { geo.rock(at: p, size: size, using: &g); rockSpots.append((p, size)); flyBlobs.append((p + SIMD3<Float>(0, size * 0.35, 0), size * 0.95, size * 0.75)); break }
                 }
             }
             if let e = geo.entity("rocks", Tex.unlit(rk.tex, tint: Worlds.safe(tint * shades[1], min: 0.25))) { world.addChild(e) }
@@ -2951,6 +2967,7 @@ final class RoomWorld {
                     if lineMode, let e = parts.lines.entity("tentLines\(i)", Ink.line) { layer(e, 6); world.addChild(e) }
                     spots.append(p)
                     tentSpots.append(p)
+                    flyBlobs.append((p + SIMD3<Float>(0, 0.8, 0), 1.7, 1.1))
                     // 텐트 앞 랜턴: 갈고리 기둥 + 매달린 랜턴 (밤엔 불빛)
                     if dc.lanterns {
                         let side = SIMD3<Float>(cos(yaw), 0, -sin(yaw)), fwdT = SIMD3<Float>(sin(yaw), 0, cos(yaw))
@@ -3627,6 +3644,8 @@ final class RoomWorld {
         if let gs = gulls {
             gs.viewer = viewer
             gs.others = blanky?.walkers ?? []
+            gs.caps = flyCaps
+            gs.blobs = flyBlobs
             gs.tick(dt)
         }
         tickSpeaker(dt)

@@ -110,15 +110,6 @@ private struct ExploreHud: View {
                     }
                 }
                 .font(.body)
-                // 성능 (메뉴를 열었을 때만 작게): 화면 갱신 수와 앱 계산 시간·나눔 — 두 겹 보임(45/초)의 원인을 재서 찾기 위함
-                if let pl = s.perfLine {
-                    HStack(spacing: 10) {
-                        Text(pl).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
-                        // 그리기 시험 (원인 찾기): 누를 때마다 한 가지씩 끄고, 화면 갱신이 90 가까이 오르는 것을 찾음
-                        Button { s.nextDrawTest() } label: { Text("시험: " + s.drawTestName).font(.caption2) }
-                            .buttonStyle(.bordered).controlSize(.mini)
-                    }
-                }
             }
         }
         .padding(.horizontal, 20)
@@ -276,9 +267,6 @@ final class ExploreSession {
     var hudMenu = false             // 싱글탭으로 띄운 메뉴판 (아니면 알림판)
     var docent: DocentState?        // 지금 펼친 그림 설명
     var starPick: Constellation?    // 지금 펼친 별자리 정보판
-    var perfLine: String?           // 메뉴판 맨 아래 성능 한 줄 (2초마다)
-    var drawTest = 0                // 그리기 시험 (0 보통, 1 하늘 세계 끔, 2 지금 방 말고 끔, 3 가구 블록 끔, 4 눈·비·입자 끔)
-    var drawTestName: String { ["보통", "하늘 세계 끔", "다른 방 끔", "가구 끔", "입자 끔"][drawTest] }
 
     let root = Entity()
     @ObservationIgnored var updateSub: EventSubscription?
@@ -442,18 +430,6 @@ final class ExploreSession {
     @ObservationIgnored private var fade: Float = 0
     @ObservationIgnored private var appliedFade: Float = -1
     @ObservationIgnored private var t: Float = 0
-    /// 성능 재기: 2초 동안 화면 갱신 수·앱 계산 시간(전체, 부분별)
-    @ObservationIgnored private var perfN = 0
-    @ObservationIgnored private var perfT: Float = 0
-    @ObservationIgnored private var perfAcc: [String: Double] = [:]
-    @ObservationIgnored private var perfMax: Double = 0
-    @ObservationIgnored private var stallMax: Double = 0
-    @ObservationIgnored private var perfPeak: [String: Double] = [:]
-    private func perf(_ k: String, _ t0: CFTimeInterval) {
-        let e = CACurrentMediaTime() - t0
-        perfAcc[k, default: 0] += e
-        perfPeak[k] = max(perfPeak[k] ?? 0, e)
-    }
     @ObservationIgnored private var buildTimer: Float = 0
     @ObservationIgnored private var nextEvent: Float = 6
     @ObservationIgnored private var nextThunder: Float = 8
@@ -498,15 +474,6 @@ final class ExploreSession {
     }
 
     func start() async {
-        // 메인 스레드 멈춤 재기: 4ms마다 깨어나도록 해 두고 늦게 깨어난 만큼 = 그동안 메인 스레드가 다른 일(화면 갱신 계산 밖)로 막힌 시간.
-        // 앱 계산(tick)은 4ms인데도 무엇을 꺼도 45/초라, tick 밖에서 메인 스레드를 잡는 것이 있는지 봄
-        Task { [weak self] in
-            while let me = self, !me.ended {
-                let t0 = CACurrentMediaTime()
-                try? await Task.sleep(nanoseconds: 4_000_000)
-                me.stallMax = max(me.stallMax, CACurrentMediaTime() - t0 - 0.004)
-            }
-        }
         guard let d = SpaceStore.load(spaceId), !d.rec.rooms.isEmpty, !d.shapes.isEmpty else {
             message = "공간을 불러오지 못했어요. 메인 창에서 방 구성을 확인해 주세요."
             return
@@ -804,7 +771,7 @@ final class ExploreSession {
         // 문간 35cm 안이면 그 문 양쪽 방 모두 (문간을 지나는 동안 양쪽 울타리 조각이 눈 바로 곁에 있음)
         if let L = layout { for i in bodyNearDoors where i < L.doors.count { here.insert(L.doors[i].roomA); here.insert(L.doors[i].roomB) } }
         for (id, w) in worlds {
-            let on = drawTest == 2 ? id == current : vis.contains(id)       // 그리기 시험: 지금 방만
+            let on = vis.contains(id)
             if w.local.isEnabled != on { w.local.isEnabled = on }
             w.hideBarriers(near: here)
         }
@@ -1094,31 +1061,6 @@ final class ExploreSession {
     }
 
     /// 안내판 닫기 (X 버튼·테마 닫기)
-    /// 그리기 시험: 화면 갱신(초당)을 떨어뜨리는 것을 하나씩 꺼 봄 — 앱 계산이 4ms(11ms 마감의 절반 밑)인데도 45라,
-    /// 원인은 그리기(RealityKit) 쪽. 어느 것을 껐을 때 90 가까이 오르는지로 원인을 가림
-    @ObservationIgnored private var testOff: [Entity] = []
-    func nextDrawTest() {
-        lastUITap = t
-        drawTest = (drawTest + 1) % 5
-        applyDrawTest()
-    }
-    private func applyDrawTest() {
-        for e in testOff { e.isEnabled = true }
-        testOff = []
-        func off(_ e: Entity?) { if let e, e.isEnabled { e.isEnabled = false; testOff.append(e) } }
-        switch drawTest {
-        case 1: for (_, w) in worlds { off(w.world) }
-        case 3: off(vox?.root)
-        case 4:
-            func walk(_ e: Entity) {
-                if e.components[ParticleEmitterComponent.self] != nil { off(e) } else { for c in e.children { walk(c) } }
-            }
-            walk(spaceRoot)
-        default: break
-        }
-        updateRoomVisibility()
-    }
-
     func closeHud() {
         lastUITap = t
         hudMenu = false
@@ -1423,25 +1365,6 @@ final class ExploreSession {
 
     // MARK: 매 프레임
     func tick(_ dt: Float) {
-        let tick0 = CACurrentMediaTime()
-        defer {
-            let el = CACurrentMediaTime() - tick0
-            perfAcc["all", default: 0] += el
-            perfMax = max(perfMax, el)
-            perfN += 1
-            perfT += dt
-            if perfT >= 2 {
-                if hudMenu {
-                    let n = Double(max(1, perfN))
-                    func ms(_ k: String) -> String { String(format: "%.1f", (perfAcc[k] ?? 0) / n * 1000) }
-                    let names = ["door": "문", "mesh": "그물", "vox": "가구", "world": "세계", "blanky": "블랭키씨", "prop": "소품"]
-                    let pk = perfPeak.max { $0.value < $1.value }
-                    let peak = pk.map { " \(names[$0.key] ?? $0.key) \(String(format: "%.0f", $0.value * 1000))" } ?? ""
-                    perfLine = "화면 갱신 \(Int((Float(perfN) / perfT).rounded()))/초 · 앱 \(ms("all"))ms(최대 \(String(format: "%.0f", perfMax * 1000))\(peak)) · 멈춤 \(String(format: "%.0f", stallMax * 1000)) · 문 \(ms("door")) · 그물 \(ms("mesh")) · 가구 \(ms("vox")) · 세계 \(ms("world")) · 블랭키씨 \(ms("blanky")) · 소품 \(ms("prop"))"
-                } else if perfLine != nil { perfLine = nil }
-                perfN = 0; perfT = 0; perfAcc = [:]; perfMax = 0; perfPeak = [:]; stallMax = 0
-            }
-        }
         t += dt
         guard let w = world, w.state == .running,
               let dev = w.queryDeviceAnchor(atTimestamp: CACurrentMediaTime()) else { return }
@@ -1506,20 +1429,14 @@ final class ExploreSession {
             bodyDoors = L.doors.indices.filter { L.doors[$0].inside(pb) }      // 문 자리 안 (닫힌 문 앞에선 켜지 않음 — 문짝 판 너머로 옆방이 비치지 않게)
             bodyNearDoors = L.doors.indices.filter { L.doors[$0].zone(pb, margin: 0.35, side: 0.1) }      // 문간 35cm 안 (눈은 몸보다 앞서 문간에 들어감)
             outsideT = (r == 0 && !atDoor) ? outsideT + dt : 0          // 문 자리를 지나는 동안은 '방 밖'으로 치지 않음 (현실이 비치지 않게)
-            let td = CACurrentMediaTime()
             handDoors(L, fit)
             updateDoors(dt, hs, bs, fit.dirToSaved(fwd), L)
-            perf("door", td)
             floorTimer += dt
             if floorTimer > 0.5 { floorTimer = 0; updateFloor(L) }
             buildTimer += dt
-            let tm = CACurrentMediaTime()
             if buildTimer > 0.05 { buildTimer = 0; buildSome(fit, I) }
-            perf("mesh", tm)
         }
-        let tv = CACurrentMediaTime()
         vox?.tick(now: t)
-        perf("vox", tv)
         if fade > 0.95 && vox?.revealed == false { vox?.revealed = true }
         voxSaveT += dt
         if voxSaveT > 20 { voxSaveT = 0; saveVox() }
@@ -1612,9 +1529,7 @@ final class ExploreSession {
         let hostNow = worlds[current]?.hostId ?? current
         let vSaved = fit.map { $0.toSaved(head) }
         BlankyFigure.viewer = vSaved
-        let tw = CACurrentMediaTime()
         for (id, wld) in worlds { wld.viewer = vSaved; wld.tick(dt, active: id == current || id == hostNow) }
-        perf("world", tw)
         soundTick(dt)
         placeHud(dt)
         placeFurnPanel(dt)
@@ -1625,12 +1540,8 @@ final class ExploreSession {
         campTick(dt)
         catTick(dt)
         dogTick(dt)
-        let tb = CACurrentMediaTime()
         blankyTick(dt)
-        perf("blanky", tb)
-        let tp = CACurrentMediaTime()
         bowlTick(dt)
-        perf("prop", tp)
         themeFeatures(dt)
     }
 

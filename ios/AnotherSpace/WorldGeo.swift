@@ -173,7 +173,9 @@ struct Geo {
     }
 
     /// 야자나무(바닷가): 한쪽으로 휜 줄기 + 꼭대기에서 사방으로 뻗어 끝이 처지는 잎 10여 장
-    static func palmTree<G: RandomNumberGenerator>(_ trunk: inout Geo, _ leaves: inout Geo, at p: SIMD3<Float>, height h: Float, width w: Float, using g: inout G) {
+    /// 돌려주는 값: 줄기 꼭대기(잎이 뻗는 자리) — 새가 비켜 날도록
+    @discardableResult
+    static func palmTree<G: RandomNumberGenerator>(_ trunk: inout Geo, _ leaves: inout Geo, at p: SIMD3<Float>, height h: Float, width w: Float, using g: inout G) -> SIMD3<Float> {
         let a0 = Float.random(in: 0...(2 * .pi), using: &g)
         let leanDir = SIMD3<Float>(cos(a0), 0, sin(a0))
         let top = p + SIMD3<Float>(0, h, 0) + leanDir * h * Float.random(in: 0.12...0.25, using: &g)
@@ -192,6 +194,7 @@ struct Geo {
             leaves.branchCard(top, dir: d1, side: side, L: L * 0.5, w: L * 0.28, u0: 0, u1: 0.5)
             leaves.branchCard(mid, dir: d2, side: side, L: L * 0.5, w: L * 0.28, u0: 0.5, u1: 1)
         }
+        return top
     }
 
     /// 평평한 원판 (바닥·물). tile m마다 무늬 되풀이

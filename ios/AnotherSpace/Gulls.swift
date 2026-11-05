@@ -54,6 +54,41 @@ final class BeachGulls {
     private var t: Float = 0
     var viewer: SIMD3<Float>?
     var others: [SIMD3<Float>] = []                          // 블랭키씨 자리
+    /// 비켜 날 것 (RoomWorld.flyCaps·flyBlobs): 나무 줄기, 야자 잎·나무 수관·바위·텐트 덩어리 — 0.5.62는 나무를 뚫고 지나갔음
+    var caps: [(SIMD3<Float>, SIMD3<Float>, Float)] = []
+    var blobs: [(SIMD3<Float>, Float, Float)] = []
+
+    /// q에서 가장 가까운 장애물까지 거리(안이면 음수)와 바깥쪽 방향
+    private func clearance(_ q: SIMD3<Float>) -> (Float, SIMD3<Float>) {
+        var best: Float = 1e9
+        var n = SIMD3<Float>(0, 1, 0)
+        for (a, b, r) in caps {
+            let ab = b - a
+            let k = max(0, min(1, simd_dot(q - a, ab) / max(1e-4, simd_length_squared(ab))))
+            let v = q - (a + ab * k)
+            let l = simd_length(v)
+            if l - r < best { best = l - r; n = l > 1e-4 ? v / l : SIMD3<Float>(1, 0, 0) }
+        }
+        for (c, rx, ry) in blobs {
+            let d = q - c
+            let sc = SIMD3<Float>(d.x / rx, d.y / ry, d.z / rx)
+            let l = simd_length(sc)
+            let sd = (l - 1) * min(rx, ry)                                // 타원 둘레까지 (짧은 반지름 기준 — 조금 일찍 비킴)
+            if sd < best {
+                best = sd
+                let gr = SIMD3<Float>(d.x / (rx * rx), d.y / (ry * ry), d.z / (rx * rx))
+                n = simd_length(gr) > 1e-6 ? simd_normalize(gr) : SIMD3<Float>(0, 1, 0)
+            }
+        }
+        return (best, n)
+    }
+
+    /// a→b 곧은 길이 장애물에서 m 넘게 떨어져 있는지
+    private func pathClear(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ m: Float) -> Bool {
+        let n = max(2, Int(simd_distance(a, b) / 0.4))
+        for i in 0...n where clearance(a + (b - a) * (Float(i) / Float(n))).0 < m { return false }
+        return true
+    }
     /// 지금 보이는 자리 (해파리가 비켜 가게)
     var positions: [SIMD3<Float>] { gulls.map { $0.e.position(relativeTo: root) } }
 
@@ -154,16 +189,51 @@ final class BeachGulls {
             guard env.free(q, 1.5) else { continue }
             if gulls.contains(where: { $0 !== g && $0.state != .fly && simd_distance($0.spot, q) < 1 }) { continue }
             if let me = viewer, simd_distance(SIMD2<Float>(me.x, me.z), SIMD2<Float>(q.x, q.z)) < 3 { continue }
+            // 내려앉는 자리 둘레·내려오는 길(바깥 위 → 자리)에 나무·바위가 없게
+            let stand = q + SIMD3<Float>(0, 0.3, 0)
+            guard clearance(stand).0 > 1.3, clearance(entryFor(q)).0 > 1.2, pathClear(entryFor(q), stand, 0.7) else { continue }
             return q
         }
         return nil
     }
 
+    private func entryFor(_ s: SIMD3<Float>) -> SIMD3<Float> {
+        var out = s - env.center; out.y = 0
+        out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD3<Float>(1, 0, 0)
+        return s + out * 7 + SIMD3<Float>(0, 3.5, 0)                     // 바깥(물 쪽) 위에서 집 쪽을 보며 내려옴 (방 앞을 지나지 않게)
+    }
+
     private func steer(_ g: Gull, to target: SIMD3<Float>, speed: Float, turn: Float, _ dt: Float) {
         let d = target - g.p
-        let want = simd_length(d) > 0.01 ? simd_normalize(d) * speed : .zero
+        var want = simd_length(d) > 0.01 ? simd_normalize(d) * speed : .zero
+        // 앞을 내다보며(지금·0.6초·1.2초 뒤 자리) 나무·바위에 가까우면 바깥(옆·위)으로 비켜 돎.
+        // 내려앉는 자리 가까이선 비키는 거리를 줄여 자리 앞에서 맴돌지 않게 (자리는 이미 1.3m 넘게 비어 있음)
+        let m = min(1.4, max(0.3, simd_length(d) * 0.8))
+        for la: Float in [0, 0.6, 1.2] {
+            let (sd, n) = clearance(g.p + g.v * la)
+            if sd < m {
+                let k = (m - sd) / m
+                want += n * speed * 1.6 * k
+                // 옆으로도 돌아 감 (정면으로 다가가면 밀어내는 힘만으론 그 앞에 멈춰 버림): 지금 나는 쪽에 가까운 옆
+                var side = simd_cross(SIMD3<Float>(0, 1, 0), n)
+                if simd_length(side) > 1e-3 {
+                    side = simd_normalize(side)
+                    if simd_dot(side, g.v) < 0 { side = -side }
+                    want += side * speed * 1.2 * k
+                }
+            }
+        }
+        let wl = simd_length(want)
+        if wl > speed * 1.25 { want *= speed * 1.25 / wl }
         g.v += (want - g.v) * min(1, dt * turn)
         g.p += g.v * dt
+        // 그래도 안으로 들어가면 밖으로 밀어 냄 (뚫고 지나가지 않게)
+        let (sd0, n0) = clearance(g.p)
+        if sd0 < 0.25 {
+            g.p += n0 * (0.25 - sd0)
+            let vn = simd_dot(g.v, n0)
+            if vn < 0 { g.v -= n0 * vn }
+        }
     }
 
     private func step(_ g: Gull, _ dt: Float) {
@@ -180,16 +250,15 @@ final class BeachGulls {
             if g.timer <= 0 {
                 if let s = pickSpot(g) {
                     g.spot = s
-                    var out = s - env.center; out.y = 0
-                    out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD3<Float>(1, 0, 0)
-                    g.entry = s + out * 7 + SIMD3<Float>(0, 3.5, 0)             // 바깥(물 쪽) 위에서 집 쪽을 보며 내려옴 (방 앞을 지나지 않게)
+                    g.entry = entryFor(s)
                     g.state = .approach
                 } else { g.timer = 5 }
             }
         case .approach:
             steer(g, to: g.entry, speed: 3.0, turn: 1.2, dt)
             g.flapAmp = 0.12                                                            // 거의 미끄러지며 내려옴
-            if simd_distance(g.p, g.entry) < 1.2 { g.state = .land }
+            if simd_distance(g.p, g.entry) < 1.2 { g.state = .land; g.timer = 0 }
+            else if g.timer < -25 { g.state = .fly; g.timer = Float.random(in: 8...20) }     // 비켜 도느라 못 닿으면 다음에
         case .land:
             // 미끄러지듯 내려오다(점점 느리게), 2m 앞에서 몸을 세우고 날개를 크게 저어 멈추며 다리를 내림
             // (0.5.60은 내려앉는 중에 속도가 5m/s까지 빨라졌다 줄었음)
@@ -198,6 +267,7 @@ final class BeachGulls {
             let sp = min(3.0, 0.15 + dist * 0.9)                                        // 땅에 닿을 땐 0.4m/s쯤
             steer(g, to: g.spot + SIMD3<Float>(0, 0.115, 0), speed: sp, turn: 3.0, dt)
             g.flapAmp = dist < 2 ? 0.85 : 0.1
+            if g.timer < -20 && dist > 1 { g.state = .fly; g.timer = Float.random(in: 8...20) }   // 비켜 도느라 못 내리면 다시 날기
             if dist < 0.05 {
                 g.p = g.spot + SIMD3<Float>(0, 0.115, 0)
                 g.v = .zero
@@ -232,16 +302,23 @@ final class BeachGulls {
                 if scared || Bool.random() { g.callT = 0.15 }                // 놀라 날아오르며 울음
                 var out = g.p - env.center; out.y = 0
                 out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD3<Float>(1, 0, 0)
-                g.entry = g.p + out * 6 + SIMD3<Float>(0, 4, 0)            // 바깥(물 쪽) 위로 날아오름
+                // 바깥(물 쪽) 위로 날아오름 — 그 길에 나무·바위가 있으면 조금씩 옆으로 돌린 길, 다 막히면 곧장 높이
+                g.entry = g.p + out * 2 + SIMD3<Float>(0, 6, 0)
+                for da: Float in [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3] {
+                    let o = SIMD3<Float>(out.x * cos(da) - out.z * sin(da), 0, out.x * sin(da) + out.z * cos(da))
+                    let e = g.p + o * 6 + SIMD3<Float>(0, 4, 0)
+                    if pathClear(g.p + SIMD3<Float>(0, 0.3, 0), e, 0.6) { g.entry = e; out = o; break }
+                }
                 g.v = out * 0.5 + SIMD3<Float>(0, 1.2, 0)                  // 살짝 뛰어오르며
                 g.amp = 0.95; g.flapAmp = 0.95
                 g.flapPh = .pi / 2                                          // 날개를 높이 든 데서 첫 날갯짓
                 g.headYaw = 0; g.headWant = 0
+                g.timer = 0                                                 // 아래: 오래 못 닿으면 그냥 날기로
             }
         case .takeoff:
             steer(g, to: g.entry, speed: 3.2, turn: 1.5, dt)
             g.flapAmp = simd_distance(g.p, g.entry) > 2.5 ? 0.95 : 0.4                  // 힘차게 저어 오르다 높이 오르면 차분히
-            if simd_distance(g.p, g.entry) < 1 {
+            if simd_distance(g.p, g.entry) < 1 || g.timer < -12 {
                 g.state = .fly
                 g.timer = Float.random(in: 12...35)
                 // 지금 자리에서 가장 가까운 둘레 각도로 이어 돎
