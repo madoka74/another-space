@@ -24,6 +24,7 @@ final class BeachGulls {
         let e = Entity()                                     // 몸 (머리 = -z)
         let wingsUp = Entity()                               // 편 날개 둘 (날 때)
         let wingL = Entity(), wingR = Entity()
+        let handL = Entity(), handR = Entity()               // 날개 바깥쪽(손목부터 끝) — 날갯짓 때 살짝 늦게 따라와 휘어짐
         let folded = Entity()                                // 접은 날개 (설 때)
         let legs = Entity()
         let head = Entity()
@@ -36,13 +37,17 @@ final class BeachGulls {
         var entry = SIMD3<Float>(0, 0, 0)                     // 내려오기 시작할 자리 (바깥 쪽 위)
         var timer: Float = 0
         var flapPh: Float = 0
-        var flapAmp: Float = 0.6
+        var flapAmp: Float = 0.6                             // 바라는 날갯짓 크기
+        var amp: Float = 0.3                                 // 지금 날갯짓 크기 (바라는 크기로 천천히 — 갑자기 바뀌면 딱딱해 보임)
+        var rate: Float = 10                                 // 지금 날갯짓 빠르기 (rad/s)
+        var landT: Float = 9                                 // 내려앉은 뒤 지난 시간 (날개 접기)
         var headYaw: Float = 0, headWant: Float = 0
         var walkTo: SIMD3<Float>?
         var phase: Float = 0
         var callT: Float = Float.random(in: 3...12)
         var glideT: Float = 0
-        var segEnd: Float = -1
+        var segEnd: Float = -1                               // 지금 맡긴 나는 애니메이션이 끝나는 때 (그 전엔 보이는 새가 계산보다 뒤에 있음)
+        static let wrist = SIMD3<Float>(0.2, 0.01, 0)
     }
     private var gulls: [Gull] = []
     private let env: Env
@@ -64,17 +69,18 @@ final class BeachGulls {
             e.orientation = rot
             parent.addChild(e)
         }
-        func wingMesh(tip: Bool) -> MeshResource? {
+        // 안쪽 날개(어깨~손목 0.2m)와 바깥 날개(손목 기준 좌표: 잿빛 + 검은 끝)
+        func wingMesh(_ part: Int) -> MeshResource? {
             var g = Geo()
-            if tip {
-                g.quad(SIMD3<Float>(0.36, 0.0, -0.05), SIMD3<Float>(0.5, -0.01, -0.01), SIMD3<Float>(0.49, -0.01, 0.02), SIMD3<Float>(0.36, 0.0, 0.05), .zero, .zero, .zero, .zero)
-            } else {
-                g.quad(SIMD3<Float>(0.03, 0, -0.06), SIMD3<Float>(0.2, 0.01, -0.07), SIMD3<Float>(0.2, 0.01, 0.07), SIMD3<Float>(0.03, 0, 0.08), .zero, .zero, .zero, .zero)
-                g.quad(SIMD3<Float>(0.2, 0.01, -0.07), SIMD3<Float>(0.36, 0.0, -0.05), SIMD3<Float>(0.36, 0.0, 0.05), SIMD3<Float>(0.2, 0.01, 0.07), .zero, .zero, .zero, .zero)
+            let h = SIMD3<Float>(0.2, 0.01, 0)
+            switch part {
+            case 0: g.quad(SIMD3<Float>(0.03, 0, -0.06), SIMD3<Float>(0.2, 0.01, -0.07), SIMD3<Float>(0.2, 0.01, 0.07), SIMD3<Float>(0.03, 0, 0.08), .zero, .zero, .zero, .zero)
+            case 1: g.quad(SIMD3<Float>(0.2, 0.01, -0.07) - h, SIMD3<Float>(0.36, 0.0, -0.05) - h, SIMD3<Float>(0.36, 0.0, 0.05) - h, SIMD3<Float>(0.2, 0.01, 0.07) - h, .zero, .zero, .zero, .zero)
+            default: g.quad(SIMD3<Float>(0.36, 0.0, -0.05) - h, SIMD3<Float>(0.5, -0.01, -0.01) - h, SIMD3<Float>(0.49, -0.01, 0.02) - h, SIMD3<Float>(0.36, 0.0, 0.05) - h, .zero, .zero, .zero, .zero)
             }
-            return g.mesh(tip ? "gullWingTip" : "gullWingIn")
+            return g.mesh(["gullWingIn", "gullWingHand", "gullWingTip"][part])
         }
-        let wIn = wingMesh(tip: false), wTip = wingMesh(tip: true)
+        let wIn = wingMesh(0), wHand = wingMesh(1), wTip = wingMesh(2)
         for i in 0..<count {
             let gl = Gull()
             // 몸: 흰 몸통(가슴이 둥글게), 꼬리 쪽으로 가늘게
@@ -110,9 +116,12 @@ final class BeachGulls {
             }
             gl.e.addChild(gl.legs)
             // 편 날개 (오른쪽 = +x, 왼쪽은 거울)
-            for (w, s) in [(gl.wingR, Float(1)), (gl.wingL, Float(-1))] {
+            for (w, hd, s) in [(gl.wingR, gl.handR, Float(1)), (gl.wingL, gl.handL, Float(-1))] {
                 if let m = wIn { w.addChild(ModelEntity(mesh: m, materials: [grey])) }
-                if let m = wTip { w.addChild(ModelEntity(mesh: m, materials: [black])) }
+                if let m = wHand { hd.addChild(ModelEntity(mesh: m, materials: [grey])) }
+                if let m = wTip { hd.addChild(ModelEntity(mesh: m, materials: [black])) }
+                hd.position = Gull.wrist
+                w.addChild(hd)
                 w.scale = [s, 1, 1]
                 w.position = [s * 0.02, 0.03, -0.01]
                 gl.wingsUp.addChild(w)
@@ -167,7 +176,7 @@ final class BeachGulls {
             g.orbitA += g.orbitDir * dt * 3.0 / max(4, g.orbitR)
             steer(g, to: orbitPoint(g), speed: 3.0, turn: 1.2, dt)
             g.glideT += dt
-            g.flapAmp = sin(g.glideT * 0.35 + g.phase) > -0.3 ? 0.04 : 0.45
+            g.flapAmp = sin(g.glideT * 0.35 + g.phase) > 0.1 ? 0.03 : 0.5               // 미끄러지다 몇 번 날갯짓 (크기는 천천히 바뀜)
             if g.timer <= 0 {
                 if let s = pickSpot(g) {
                     g.spot = s
@@ -179,23 +188,26 @@ final class BeachGulls {
             }
         case .approach:
             steer(g, to: g.entry, speed: 3.0, turn: 1.2, dt)
-            g.flapAmp = 0.35
+            g.flapAmp = 0.12                                                            // 거의 미끄러지며 내려옴
             if simd_distance(g.p, g.entry) < 1.2 { g.state = .land }
         case .land:
-            // 날갯짓을 크게 하며 속도를 줄이고 다리를 내림
+            // 미끄러지듯 내려오다(점점 느리게), 2m 앞에서 몸을 세우고 날개를 크게 저어 멈추며 다리를 내림
+            // (0.5.60은 내려앉는 중에 속도가 5m/s까지 빨라졌다 줄었음)
             let to = g.spot + SIMD3<Float>(0, 0.115, 0) - g.p
             let dist = simd_length(to)
-            let sp = max(0.6, min(5, dist * 1.1))
-            steer(g, to: g.spot + SIMD3<Float>(0, 0.115, 0), speed: sp, turn: 2.2, dt)
-            g.flapAmp = dist < 2 ? 0.9 : 0.3
-            if dist < 0.08 {
+            let sp = min(3.0, 0.15 + dist * 0.9)                                        // 땅에 닿을 땐 0.4m/s쯤
+            steer(g, to: g.spot + SIMD3<Float>(0, 0.115, 0), speed: sp, turn: 3.0, dt)
+            g.flapAmp = dist < 2 ? 0.85 : 0.1
+            if dist < 0.05 {
                 g.p = g.spot + SIMD3<Float>(0, 0.115, 0)
                 g.v = .zero
                 g.state = .stand
+                g.landT = 0
                 g.timer = Float.random(in: 10...28)
             }
         case .stand:
             // 서서 고개를 돌리고, 가끔 몇 걸음
+            g.landT += dt
             if abs(g.headYaw - g.headWant) < 0.05 && Float.random(in: 0...1) < dt * 0.5 { g.headWant = Float.random(in: -0.9...0.9) }
             g.headYaw += (g.headWant - g.headYaw) * min(1, dt * 5)
             if g.walkTo == nil && Float.random(in: 0...1) < dt * 0.12 {
@@ -221,11 +233,14 @@ final class BeachGulls {
                 var out = g.p - env.center; out.y = 0
                 out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD3<Float>(1, 0, 0)
                 g.entry = g.p + out * 6 + SIMD3<Float>(0, 4, 0)            // 바깥(물 쪽) 위로 날아오름
-                g.v = out * 0.5 + SIMD3<Float>(0, 1.2, 0)
+                g.v = out * 0.5 + SIMD3<Float>(0, 1.2, 0)                  // 살짝 뛰어오르며
+                g.amp = 0.95; g.flapAmp = 0.95
+                g.flapPh = .pi / 2                                          // 날개를 높이 든 데서 첫 날갯짓
+                g.headYaw = 0; g.headWant = 0
             }
         case .takeoff:
             steer(g, to: g.entry, speed: 3.2, turn: 1.5, dt)
-            g.flapAmp = 0.95
+            g.flapAmp = simd_distance(g.p, g.entry) > 2.5 ? 0.95 : 0.4                  // 힘차게 저어 오르다 높이 오르면 차분히
             if simd_distance(g.p, g.entry) < 1 {
                 g.state = .fly
                 g.timer = Float.random(in: 12...35)
@@ -240,26 +255,60 @@ final class BeachGulls {
             g.yaw += dy * min(1, dt * 4)
             g.bank += (max(-0.6, min(0.6, -dy * 2)) - g.bank) * min(1, dt * 3)
             let climb = atan2(g.v.y, max(0.3, simd_length(SIMD2<Float>(g.v.x, g.v.z))))
-            g.pitch += (climb * 0.6 - g.pitch) * min(1, dt * 3)
+            var want = max(-0.35, min(0.45, climb * 0.6))
+            if g.state == .land {
+                // 멈출 때 몸을 세움 (가까울수록 더)
+                let d = simd_length(g.spot + SIMD3<Float>(0, 0.115, 0) - g.p)
+                if d < 2 { want = 0.15 + 0.5 * (1 - d / 2) }
+            }
+            g.pitch += (want - g.pitch) * min(1, dt * 3)
+        } else if g.state == .land {
+            g.pitch += (0.6 - g.pitch) * min(1, dt * 3)
         } else {
             g.bank *= max(0, 1 - dt * 4)
             g.pitch += (0.2 - g.pitch) * min(1, dt * 4)                        // 서면 가슴을 들고 꼬리를 내림 (사진처럼)
         }
-        if flying { g.flapPh += dt * (g.flapAmp > 0.1 ? 6 : 1.5) }            // 날갯짓 1초에 한 번 남짓 (빠른 날갯짓도 두 겹으로 보임)
+        // 날갯짓: 크기와 빠르기 모두 천천히 바뀜 (0.5.61은 크기가 단번에 바뀌고 1초에 한 번뿐이라 딱딱했음).
+        // 실제 갈매기처럼 저을 땐 1.6~2번/초, 멈추려 할 땐 조금 더 빨리, 미끄러질 땐 날개를 편 채 아주 살짝
+        if flying {
+            g.amp += (g.flapAmp - g.amp) * min(1, dt * 2.5)
+            let wantRate: Float = g.flapAmp > 0.6 ? 12 : (g.flapAmp > 0.2 ? 10 : 3)
+            g.rate += (wantRate - g.rate) * min(1, dt * 2)
+            g.flapPh += dt * g.rate
+        }
     }
 
     /// 지금 몸 자세 (세계 기준)·날개 각도
     private func pose(_ g: Gull) -> (Transform, Float) {
         let q = simd_quatf(angle: g.yaw, axis: [0, 1, 0]) * simd_quatf(angle: g.pitch, axis: [1, 0, 0]) * simd_quatf(angle: g.bank, axis: [0, 0, 1])
-        return (Transform(scale: .one, rotation: q, translation: g.p), g.flapAmp * sin(g.flapPh) + 0.1)
+        // 날개를 내려칠 때 몸이 살짝 떠오름
+        let bob: Float = g.state == .stand ? 0 : -0.012 * g.amp * cos(g.flapPh)
+        return (Transform(scale: .one, rotation: q, translation: g.p + SIMD3<Float>(0, bob, 0)), g.amp * sin(g.flapPh) + 0.1)
+    }
+
+    /// 바깥 날개 각도: 안쪽보다 조금 늦게 따라와 날개가 휘어 보임, 미끄러질 땐 끝이 살짝 처짐
+    private func handAngle(_ g: Gull) -> Float {
+        0.55 * g.amp * sin(g.flapPh - 0.7) - 0.06
     }
 
     /// 보이는 모양을 지금 상태에 맞춤 (편 날개·접은 날개·다리)
     private func look(_ g: Gull, as st: State? = nil) {
         let state = st ?? g.state
         let flying = state != .stand
-        g.wingsUp.isEnabled = flying
-        g.folded.isEnabled = !flying
+        // 내려앉은 뒤 0.7초: 편 날개를 위로 들었다가 몸 쪽으로 접어 넣음 (곧바로 접은 날개로 바뀌면 툭 바뀌어 보임)
+        let folding = state == .stand && g.landT < 0.7
+        g.wingsUp.isEnabled = flying || folding
+        g.folded.isEnabled = !flying && g.landT > 0.45
+        if folding {
+            let k = g.landT / 0.7
+            let up = 0.1 + 1.1 * sin(min(1, k * 2) * .pi / 2)
+            let sx = 1 - 0.8 * max(0, (k - 0.45) / 0.55)
+            for (w, hd, s) in [(g.wingR, g.handR, Float(1)), (g.wingL, g.handL, Float(-1))] {
+                w.stopAllAnimations(); hd.stopAllAnimations()
+                w.transform = Transform(scale: [s * sx, 1, 1], rotation: simd_quatf(angle: s * up, axis: [0, 0, 1]), translation: w.position)
+                hd.transform = Transform(scale: .one, rotation: simd_quatf(angle: -0.9 * k, axis: [0, 0, 1]), translation: Gull.wrist)
+            }
+        }
         g.legs.isEnabled = state == .stand || state == .land
         g.head.orientation = simd_quatf(angle: flying ? 0 : g.headYaw, axis: [0, 1, 0]) * simd_quatf(angle: flying ? 0 : -g.pitch, axis: [1, 0, 0])
         g.legs.orientation = simd_quatf(angle: -g.pitch, axis: [1, 0, 0])            // 다리는 곧게 아래로
@@ -272,10 +321,12 @@ final class BeachGulls {
         let fdt: Float = 1.0 / 60
         let st0 = g.state
         var body: [Transform] = [pose(g).0]
-        var wr: [Transform] = [], wl: [Transform] = []
+        var wr: [Transform] = [], wl: [Transform] = [], hf: [Transform] = []
         func wings(_ a: Float) {
-            wr.append(Transform(scale: g.wingR.scale, rotation: simd_quatf(angle: a, axis: [0, 0, 1]), translation: g.wingR.position))
-            wl.append(Transform(scale: g.wingL.scale, rotation: simd_quatf(angle: -a, axis: [0, 0, 1]), translation: g.wingL.position))
+            wr.append(Transform(scale: [1, 1, 1], rotation: simd_quatf(angle: a, axis: [0, 0, 1]), translation: g.wingR.position))
+            wl.append(Transform(scale: [-1, 1, 1], rotation: simd_quatf(angle: -a, axis: [0, 0, 1]), translation: g.wingL.position))
+            // 바깥 날개는 거울 비친 날개 안에 있으므로 양쪽 같은 각도
+            hf.append(Transform(scale: .one, rotation: simd_quatf(angle: handAngle(g), axis: [0, 0, 1]), translation: Gull.wrist))
         }
         wings(pose(g).1)
         var n = 0
@@ -293,7 +344,7 @@ final class BeachGulls {
             if let r = try? AnimationResource.generate(with: anim) { e.playAnimation(r) }
         }
         look(g, as: st0)
-        play(g.e, body); play(g.wingR, wr); play(g.wingL, wl)
+        play(g.e, body); play(g.wingR, wr); play(g.wingL, wl); play(g.handR, hf); play(g.handL, hf)
         g.segEnd = t + dur
     }
 
@@ -301,18 +352,22 @@ final class BeachGulls {
         guard dt > 0 else { return }
         t += dt
         for g in gulls {
-            if g.state == .stand {
-                // 서 있을 땐 느리게(고개 돌림·몇 걸음) — 매 화면 바로
-                step(g, dt)
+            // 나는 애니메이션은 계산을 미리 끝까지 해 두므로, 끝나기 전엔 g.state·g.p가 보이는 새보다 앞서 있음.
+            // 0.5.61은 내려앉기 계산이 끝나 'stand'가 되자 애니메이션이 막 시작된 새를 곧바로 땅 위 자리로 옮겨, 날다가 갑자기 바닥에 나타났음
+            if t >= g.segEnd {
                 if g.state == .stand {
-                    g.e.stopAllAnimations()
-                    g.e.transform = pose(g).0
-                    look(g)
+                    // 서 있을 땐 느리게(고개 돌림·몇 걸음·날개 접기) — 매 화면 바로
+                    step(g, dt)
+                    if g.state == .stand {
+                        g.e.stopAllAnimations()
+                        g.e.transform = pose(g).0
+                        look(g)
+                    } else {
+                        flySegment(g)                                        // 날아오름
+                    }
                 } else {
-                    flySegment(g)                                            // 날아오름
+                    flySegment(g)
                 }
-            } else if t >= g.segEnd {
-                if g.state == .stand { g.e.stopAllAnimations(); g.e.transform = pose(g).0; look(g) } else { flySegment(g) }
             }
             // 울음: 날 때 가끔(5~18초), 날아오를 때 놀라서, 서 있을 땐 드물게. 들리되 거슬리지 않게 (그 자리에서, 멀수록 작게)
             g.callT -= dt
