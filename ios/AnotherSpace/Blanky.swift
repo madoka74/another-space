@@ -62,9 +62,9 @@ enum BlankyMesh {
     static let legLen: Float = 0.405
     static let thigh: Float = 0.21, shin: Float = 0.23           // 앉기 계산용 (무릎이 휘는 곳 가운데까지 / 그 아래 발바닥까지)
     /// 앉을 때 엉덩이 마디를 앉는 면보다 이만큼 위에 (키 1 기준). 껍데기에서 잰 값: 엉덩이(움직이지 않는 몸) 아래 끝 0.432,
-    /// 눕힌 허벅지 아랫면은 마디에서 0.035~0.043 아래. 0.5.63 까지는 0.045(허벅지 기준)라 엉덩이 뒤쪽이 3.7% 떠 보였음 →
-    /// 엉덩이가 면에 닿도록 낮추고 허벅지는 면 속으로 조금 눌려 들어가게 (사람이 앉으면 엉덩이·허벅지가 눌리듯)
-    static let sitOn: Float = 0.012
+    /// 눕힌 허벅지 아랫면은 마디에서 0.035~0.043 아래. 0.5.63 0.045 는 엉덩이가 떴고, 0.5.64 0.012 는 허벅지가 파묻혔음 →
+    /// 엉덩이를 면에 닿게 두고, 면 아래로 내려가는 허벅지 살은 Pose.seatY 로 면 위에 눌러 폄 (앉은 사람 허벅지가 눌려 펴지듯)
+    static let sitOn: Float = 0.004
     static let M = 24                                            // 팔다리 곡선 점 수
 
     static func lerp(_ t: [(Float, Float)], _ y: Float) -> Float {
@@ -342,7 +342,6 @@ final class BlankySkin {
     private let S: BlankyMesh.Skin
     private let grow: Float
     private(set) var hand = SIMD3<Float>(0, 0, 0)              // 오른손 쥐는 자리 (등뼈 기준)
-    private var buf: [BKVert] = [], hbuf: [BKVert] = []          // 매 화면 새로 만들지 않고 다시 씀
 
     init?(_ S: BlankyMesh.Skin, material: RealityKit.Material, grow: Float) {
         self.S = S
@@ -371,7 +370,8 @@ final class BlankySkin {
     }
 
     /// spine: 등뼈 돌림 (골반 기준), limbs: 왼팔·오른팔·왼다리·오른다리 (앞으로, 바깥으로, 굽힘, 굽는 면 돌림)
-    func update(spine: simd_quatf, limbs: [SIMD4<Float>]) {
+    /// contact: 앉는 면 (골반 기준 높이, 앞 모서리 z, 세기) — 면보다 아래로 내려간 점을 면 위로 부드럽게 올려 폄 (모서리 앞쪽만)
+    func update(spine: simd_quatf, limbs: [SIMD4<Float>], contact: SIMD3<Float>? = nil) {
         let Rs = simd_matrix3x3(spine), RsT = Rs.transpose
         var P: [[SIMD3<Float>]] = [], R: [[simd_float3x3]] = []
         for k in 0..<4 {
@@ -383,9 +383,6 @@ final class BlankySkin {
         // 오른손 쥐는 자리: 팔 끝에서 손바닥 가운데 (손은 손목에서 0.1 안으로 기움)
         let Re = R[1][BlankyMesh.M] * simd_matrix3x3(simd_quatf(angle: 0.1, axis: [0, 0, 1]))
         hand = roots[1] + P[1][BlankyMesh.M] + Re * SIMD3<Float>(0, -0.05, 0)
-        let n = S.rel.count
-        if buf.count != n { buf = [BKVert](repeating: BKVert(p: .zero, uv: .zero), count: n) }
-        if hull != nil && hbuf.count != n { hbuf = [BKVert](repeating: BKVert(p: .zero, uv: .zero), count: n) }
         let lt = BlankyMesh.light, gw = grow
         // 팔다리 곡선 칸마다 자리·돌림과 다음 칸까지의 차이를 한 번만 (점마다 다시 빼지 않게) — 0.5.58까지는 점마다 칸 둘을 꺼내 섞고
         // 배열을 새로 만들어 블랭키씨 한 명이 매 화면 1ms 넘게 걸렸음 (바다 세계 4ms의 대부분)
@@ -401,15 +398,63 @@ final class BlankySkin {
                 segDR[j] = R[k][i + 1] - R[k][i]
             }
         }
-        let hasHull = hull != nil && gw > 0
-        S.rel.withUnsafeBufferPointer { rel in
-        S.nrm.withUnsafeBufferPointer { nrm in
-        S.w.withUnsafeBufferPointer { wt in
-        S.limb.withUnsafeBufferPointer { lb in
-        S.seg.withUnsafeBufferPointer { sg in
-        S.segT.withUnsafeBufferPointer { st in
-        S.loc.withUnsafeBufferPointer { loc in
-        S.locN.withUnsafeBufferPointer { locN in
+        let job = SkinJob(Rs: Rs, RsT: RsT, segP: segP, segDP: segDP, segR: segR, segDR: segDR, M: M, contact: contact, lt: lt, gw: gw,
+                          hasHull: hull != nil && gw > 0, rel: S.rel, nrm: S.nrm, w: S.w, limb: S.limb, seg: S.seg, segT: S.segT, loc: S.loc, locN: S.locN)
+        // 점 1만 5천 개를 휘는 계산은 메인 스레드 밖에서 (메인은 다 된 것을 껍데기에 옮겨 담기만). 0.5.58~0.5.63 은 메인에서 해서
+        // 한 명마다 화면 한 장의 시간을 많이 먹었고, 그걸 줄이려 멀리 있는 블랭키씨 자세를 덜 자주 바꿨다가 움직임이 끊겼음.
+        // 처음 한 번만 바로 (껍데기가 비어 보이지 않게). 계산 중이면 가장 최근 자세만 남겨 두었다가 끝나면 이어서
+        if !started {
+            started = true
+            let r = Self.compute(job)
+            commit(r.0, r.1)
+            return
+        }
+        if busy { pendingJob = job; return }
+        launch(job)
+    }
+
+    private var started = false, busy = false
+    private var pendingJob: SkinJob?
+
+    private func launch(_ job: SkinJob) {
+        busy = true
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            let r = BlankySkin.compute(job)
+            Task { @MainActor [weak self] in self?.finish(r) }
+        }
+    }
+
+    private func finish(_ r: ([BKVert], [BKVert])) {
+        commit(r.0, r.1)
+        busy = false
+        if let p = pendingJob { pendingJob = nil; launch(p) }
+    }
+
+    private func commit(_ a: [BKVert], _ b: [BKVert]) {
+        mesh.withUnsafeMutableBytes(bufferIndex: 0) { raw in
+            a.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
+        }
+        if let h = hull, !b.isEmpty {
+            h.0.withUnsafeMutableBytes(bufferIndex: 0) { raw in
+                b.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
+            }
+        }
+    }
+
+    nonisolated private static func compute(_ job: SkinJob) -> ([BKVert], [BKVert]) {
+        let n = job.rel.count
+        var buf = [BKVert](repeating: BKVert(p: .zero, uv: .zero), count: n)
+        var hbuf = [BKVert](repeating: BKVert(p: .zero, uv: .zero), count: job.hasHull ? n : 0)
+        let Rs = job.Rs, RsT = job.RsT, M = job.M, lt = job.lt, gw = job.gw, hasHull = job.hasHull, contact = job.contact
+        let segP = job.segP, segDP = job.segDP, segR = job.segR, segDR = job.segDR
+        job.rel.withUnsafeBufferPointer { rel in
+        job.nrm.withUnsafeBufferPointer { nrm in
+        job.w.withUnsafeBufferPointer { wt in
+        job.limb.withUnsafeBufferPointer { lb in
+        job.seg.withUnsafeBufferPointer { sg in
+        job.segT.withUnsafeBufferPointer { st in
+        job.loc.withUnsafeBufferPointer { loc in
+        job.locN.withUnsafeBufferPointer { locN in
         buf.withUnsafeMutableBufferPointer { out in
         hbuf.withUnsafeMutableBufferPointer { hout in
             for v in 0..<n {
@@ -433,22 +478,34 @@ final class BlankySkin {
                     let l = simd_length(nb)
                     if l > 1e-6 { ns = nb / l }
                 }
+                if let c = contact {
+                    // 부드러운 최댓값 max(y, 면): 면 가까이에선 둥글게 이어져 접힌 자국이 나지 않음 (면에 닿은 곳은 면 위 5mm 안)
+                    let d = pos.y - c.x
+                    if d < 0.02 && pos.z < c.y + 0.03 {
+                        let up = c.x + (d + (d * d + 1e-4).squareRoot()) * 0.5
+                        let wz = max(0, min(1, (c.y + 0.03 - pos.z) / 0.03)) * c.z
+                        pos.y += (up - pos.y) * wz
+                    }
+                }
                 let sh = BlankyMesh.shadeOf(ns, lt)
                 out[v] = BKVert(p: pos, uv: SIMD2<Float>(sh, 0.5))
                 if hasHull { hout[v] = BKVert(p: pos + Rs * ns * gw, uv: SIMD2<Float>(sh, 0.5)) }
             }
         }}}}}}}}}}
-        let a = buf
-        mesh.withUnsafeMutableBytes(bufferIndex: 0) { raw in
-            a.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
-        }
-        if let h = hull {
-            let b = hbuf
-            h.0.withUnsafeMutableBytes(bufferIndex: 0) { raw in
-                b.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
-            }
-        }
+        return (buf, hbuf)
     }
+}
+
+/// 휘는 계산 한 번에 필요한 것 (모두 값 — 메인 스레드 밖에서 써도 되게)
+private struct SkinJob {
+    let Rs: simd_float3x3, RsT: simd_float3x3
+    let segP: [SIMD3<Float>], segDP: [SIMD3<Float>]
+    let segR: [simd_float3x3], segDR: [simd_float3x3]
+    let M: Int
+    let contact: SIMD3<Float>?
+    let lt: SIMD3<Float>, gw: Float
+    let hasHull: Bool
+    let rel: [SIMD3<Float>], nrm: [SIMD3<Float>], w: [Float], limb: [Int8], seg: [Int32], segT: [Float], loc: [SIMD3<Float>], locN: [SIMD3<Float>]
 }
 
 // MARK: - 한 명
@@ -477,6 +534,11 @@ final class BlankyFigure {
         var arm: [SIMD3<Float>] = [SIMD3<Float>(0, 0, 0.03), SIMD3<Float>(0, 0, 0.03)]   // 앞으로·바깥으로·팔꿈치 굽힘
         var armTwist: [Float] = [0, 0]                                                  // 팔 굽는 면 돌림
         var leg: [SIMD3<Float>] = [SIMD3<Float>(0, 0, 0), SIMD3<Float>(0, 0, 0)]      // 엉덩이 앞으로·옆으로·무릎 굽힘
+        /// 앉는 면 (발바닥 기준 높이, 키 1 기준)과 엉덩이 마디에서 앞 모서리까지 거리: 있으면 면보다 아래로 내려간 살(엉덩이·허벅지)을
+        /// 면 위로 눌러 펴서 닿게 함 — 엉덩이와 눕힌 허벅지 아랫면 높이가 껍데기에서 3.7% 달라, 엉덩이 마디 높이만으로는
+        /// 어느 한쪽이 뜨거나(0.5.63) 파묻혔음(0.5.64)
+        var seatY: Float? = nil
+        var seatEdge: Float = 9
 
         static func mix(_ a: Pose, _ b: Pose, _ k: Float) -> Pose {
             func l(_ x: Float, _ y: Float) -> Float { x + (y - x) * k }
@@ -490,6 +552,8 @@ final class BlankyFigure {
                 p.armTwist[i] = l(a.armTwist[i], b.armTwist[i])
                 p.leg[i] = a.leg[i] + (b.leg[i] - a.leg[i]) * k
             }
+            p.seatY = b.seatY ?? a.seatY
+            p.seatEdge = b.seatY != nil ? b.seatEdge : a.seatEdge
             return p
         }
     }
@@ -624,8 +688,15 @@ final class BlankyFigure {
         let sq = BK.ry(p.twist + 0.4 * p.headYaw) * BK.rx(p.lean + 0.5 * p.headPitch) * BK.rz(p.side + 0.5 * p.headRoll)
         spine.orientation = sq
         guard let sk = skin else { return }
+        // 앉는 면: 골반 기준 높이로. 엉덩이가 앉는 높이(면 + sitOn)에 3cm 안으로 내려왔을 때만 (앉고 일어서는 동안 서 있는 다리를 펴지 않게)
+        var contact: SIMD3<Float>? = nil
+        if let sy = p.seatY {
+            let hip = BlankyMesh.hipY + p.lift
+            let w = max(0, min(1, 1 - (hip - sy - BlankyMesh.sitOn) / 0.03))
+            if w > 0 { contact = SIMD3<Float>(sy - hip, p.seatEdge, w) }
+        }
         sk.update(spine: sq, limbs: [SIMD4<Float>(p.arm[0], p.armTwist[0]), SIMD4<Float>(p.arm[1], p.armTwist[1]),
-                                     SIMD4<Float>(p.leg[0], 0), SIMD4<Float>(p.leg[1], 0)])
+                                     SIMD4<Float>(p.leg[0], 0), SIMD4<Float>(p.leg[1], 0)], contact: contact)
         hand.position = sk.hand
     }
 
@@ -885,7 +956,7 @@ final class BlankyCrowd {
             let p = SIMD3<Float>(f.x, env.ground, f.z) + d * 1.05
             guard env.free(p, 1.0) else { continue }
             guard let ag = add(.fire, at: p, yaw: yawTo(-d), speed: 0) else { return }
-            ag.seat = 0.29 / ag.fig.H + BlankyMesh.sitOn
+            ag.seat = 0.29 / ag.fig.H + 0.045                   // 둥근 통나무: 허벅지를 통나무 위에 (0.5.63 그대로)
             ag.foot = 0.4 / ag.fig.H
             // 앉은 통나무 (불과 나란히 가로로)
             let side = SIMD3<Float>(-d.z, 0, d.x)
@@ -1298,6 +1369,7 @@ final class BlankyCrowd {
 
     private func gazePose(_ a: Agent) -> BlankyFigure.Pose {
         var p = BlankyFigure.sit(seat: BlankyMesh.sitOn + 0.01, foot: 0.3, t: a.t)
+        p.seatY = 0
         p.lean = -0.45 + 0.03 * sin(a.t * 0.2)
         BlankyFigure.setArm(&p, 0, BlankyFigure.armGround)                                           // 뒤로 짚은 두 손
         BlankyFigure.setArm(&p, 1, BlankyFigure.armGround)
@@ -1532,6 +1604,8 @@ final class BlankyIndoor {
             book?.isEnabled = reading
         }
         var p = BlankyFigure.sit(seat: s.h / H + BlankyMesh.sitOn, foot: 0.36 / H, t: t)
+        p.seatY = s.h / H
+        p.seatEdge = 0.15 / H
         if reading {
             // 두 손으로 책을 가슴 앞에 들고 내려다봄. 가끔 장을 넘김
             let turn = BK.bump(t.truncatingRemainder(dividingBy: 17), 3, 3.6, 4.2, 4.8)

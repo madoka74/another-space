@@ -1581,6 +1581,16 @@ def water():
     cap = (swell > 0.78) & (chop > 0.72)
     rgb[cap] = rgb[cap] * 0.4 + np.array([236, 242, 244.0]) * 0.6
     save_jpg('water', rgb)
+    # 큰 너울 겹 (한 장 40m, 반투명): 바다 물결 위를 다른 쪽으로 더 빨리 흘러, 멀리서도 물결이 움직이는 게 보이고
+    # 두 무늬가 겹치며 계속 달라져 평평하게 비는 곳이 없게. 마루는 밝은 하늘빛, 골은 짙게, 그 사이는 투명
+    sw = noise(3.2, N, 425, aniso=(2.6, 0.45))
+    sw = np.clip((sw - sw.mean()) * 1.8 + 0.5, 0, 1)
+    glint = (noise(0.8, N, 426) > 0.8) & (sw > 0.6)
+    rgb = np.where((sw > 0.5)[..., None], np.array([96, 150, 170.0]), np.array([6, 26, 46.0])) * np.ones((N, N, 3))
+    a = np.abs(sw - 0.5) * 2 * np.where(sw > 0.5, 0.26, 0.34)
+    rgb[glint] = [235, 244, 246]
+    a[glint] = 0.45
+    save_png('water_swell', rgb, a)
 
 
 def shore():

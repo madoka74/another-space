@@ -146,6 +146,8 @@ final class RoomWorld {
     private var flashLeft: Float = 0
     private var water: ModelEntity?
     private var waterOff: Float = 0
+    private var swell: ModelEntity?
+    private var swellOff: Float = 0
     private(set) var center = SIMD3<Float>(0, 0, 0)         // 세계 가운데 바닥 (저장 좌표) — 같은 세계 무리 전체의 가운데
     private(set) var halfSize = SIMD2<Float>(1, 1)           // 세계 반 크기 (격자 방향, m) — 무리 전체
     private(set) var roomCenter = SIMD3<Float>(0, 0, 0)     // 이 방 가운데 바닥
@@ -1585,6 +1587,20 @@ final class RoomWorld {
             if let e = w.entity("sea", Tex.unlit("water", tint: tint)) {
                 world.addChild(e)
                 water = e
+            }
+            if !lineMode {
+                // 큰 너울 겹 (반투명, 한 장 40m, 다른 쪽으로 더 빨리 흐름) — 먼 바다도 움직이고 평평하게 비어 보이는 곳이 없게
+                var sw = Geo()
+                sw.disc(center: SIMD3<Float>(center.x, floorY - 0.348, center.z), radius: 420, tile: 40, segments: 48)
+                if let tx = Tex.get("water_swell"), let mk = Tex.get("water_swell_a", raw: true) {
+                    var m = UnlitMaterial(color: Tex.color(tint))
+                    var p = MaterialParameters.Texture(tx); p.sampler = Tex.tiling
+                    m.color = .init(tint: Tex.color(tint), texture: p)
+                    var pm = MaterialParameters.Texture(mk); pm.sampler = Tex.tiling
+                    m.blending = .transparent(opacity: .init(scale: 1, texture: pm))
+                    m.writesDepth = false
+                    if let e = sw.entity("seaSwell", m) { layer(e, 0); world.addChild(e); swell = e }
+                }
             }
             if lineMode {
                 var hl = Geo()
@@ -3786,9 +3802,18 @@ final class RoomWorld {
         }
         if let w = water {
             let speed: Float = room.weather == "storm" ? 0.8 : (room.weather == "wind" ? 0.5 : 0.22)
+            // (1, 0.5) 쪽으로 흐름: x 가 두 장 갈 때 z 가 꼭 한 장 → 되돌릴 때 무늬가 그대로 이어짐
+            // (0.5.64 까지는 (1, 0.4)로 흘러 되돌릴 때마다 z 쪽 무늬가 2.4m 튀었음)
             waterOff += dt * speed
-            if waterOff > waterTile { waterOff -= waterTile }                 // 무늬 한 장만큼 가면 되돌림 (이음매 없이)
-            w.position = SIMD3<Float>(waterOff, 0, waterOff * 0.4)
+            if waterOff > waterTile * 2 { waterOff -= waterTile * 2 }
+            w.position = SIMD3<Float>(waterOff, 0, waterOff * 0.5)
+        }
+        if let w = swell {
+            // 큰 너울 겹: 다른 쪽(-0.5, 1)으로 더 빨리 — 멀리 바다도 물결이 밀려가는 게 보임
+            let speed: Float = room.weather == "storm" ? 2.6 : (room.weather == "wind" ? 1.8 : 1.1)
+            swellOff += dt * speed
+            if swellOff > 80 { swellOff -= 80 }
+            w.position = SIMD3<Float>(-swellOff * 0.5, 0, swellOff)
         }
         if let j = jelly {
             j.bodies = blanky?.walkers ?? []
