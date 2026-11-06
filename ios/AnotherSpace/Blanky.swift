@@ -52,19 +52,20 @@ enum BlankyMesh {
     static let legX: Float = 0.0455                             // 다리 가운데
     static let armRoot = SIMD2<Float>(0.046, 0.765)             // 팔 뿌리 (어깨 비탈 속 — 바닥에서)
     static let hollowY: Float = 0.199                           // 배 구멍 가운데 (등뼈 = 엉덩이 마디 기준, 바닥에서 0.639)
-    // 머리 쪽 정면 반폭·앞뒤 두께 (눈·일자를 앞면에 붙일 때만 씀 — 껍데기와 같은 식)
-    private static let head: [(Float, Float)] = [(0.8305, 0.0645), (0.92, 0.0645), (0.9286, 0.0642), (0.9376, 0.0633), (0.9465, 0.0616),
-                                                 (0.9554, 0.0586), (0.9643, 0.0544), (0.9732, 0.0491), (0.9822, 0.0413), (0.9911, 0.0303), (1.0, 0)]
+    // 머리 (눈·일자를 앞면에 붙일 때만 씀 — 껍데기와 같은 식): 0.5.66 부터 사진처럼 둥근 기둥 머리에 반구 꼭대기.
+    // 반지름 headR, 앞뒤 = 좌우의 0.98배, 단면 초타원 2.4제곱 (0.5.65 까지: 반폭 0.0645, 앞뒤 0.059, 3제곱 — 앞뒤가 납작했음)
+    static let headR: Float = 0.07
+    static let bodyPow: Float = 2.4
     // 팔: 뿌리에서 손목까지 길이 s 마다 몸 바깥쪽 기울기(라디안) — 그림처럼 어깨 비탈을 따라 벌어졌다 손 쪽에서 살짝 안으로 (껍데기 계산과 같은 표)
     static let armLen: Float = 0.357
     static let armS: [Float] = [0, 0.072, 0.176, 0.227, 0.277, 0.317, 0.357]
     static let armTh: [Float] = [0.44, 0.355, 0.31, 0.225, 0.115, 0.065, 0.03]
     static let legLen: Float = 0.405
     static let thigh: Float = 0.21, shin: Float = 0.23           // 앉기 계산용 (무릎이 휘는 곳 가운데까지 / 그 아래 발바닥까지)
-    /// 앉을 때 엉덩이 마디를 앉는 면보다 이만큼 위에 (키 1 기준). 껍데기에서 잰 값: 엉덩이(움직이지 않는 몸) 아래 끝 0.432,
+    /// 앉을 때 엉덩이 마디를 앉는 면보다 이만큼 위에 (키 1 기준). 껍데기에서 잰 값: 엉덩이(움직이지 않는 몸) 아래 끝 0.4287 (0.5.65 까지 껍데기 0.432),
     /// 눕힌 허벅지 아랫면은 마디에서 0.035~0.043 아래. 0.5.63 0.045 는 엉덩이가 떴고, 0.5.64 0.012 는 허벅지가 파묻혔음 →
     /// 엉덩이를 면에 닿게 두고, 면 아래로 내려가는 허벅지 살은 Pose.seatY 로 면 위에 눌러 폄 (앉은 사람 허벅지가 눌려 펴지듯)
-    static let sitOn: Float = 0.004
+    static let sitOn: Float = 0.008
     static let M = 24                                            // 팔다리 곡선 점 수
 
     static func lerp(_ t: [(Float, Float)], _ y: Float) -> Float {
@@ -83,12 +84,13 @@ enum BlankyMesh {
         return vs[i] + (vs[i + 1] - vs[i]) * min(1, (x - xs[i]) / max(1e-6, xs[i + 1] - xs[i]))
     }
     static func ss(_ t: Float) -> Float { let c = min(1, max(0, t)); return c * c * (3 - 2 * c) }
-    /// 머리 앞면 깊이 (정면 x, y) — 단면은 모서리가 둥근 네모(초타원 3제곱), 껍데기와 같은 식
+    /// 머리 앞면 깊이 (정면 x, y) — 껍데기 계산(tools 의 거리장)과 같은 식 (눈 자리에서 0.01mm 안으로 맞춰 봄)
     static func zf(_ x: Float, _ y: Float) -> Float {
-        let w = lerp(head, y)
+        let y0 = 1 - headR
+        let w = y <= y0 ? headR : sqrt(max(0, headR * headR - (y - y0) * (y - y0)))
         guard w > 1e-6 else { return 0 }
-        let d: Float = y > 0.92 ? 0.059 * w / 0.0645 : 0.059
-        return d * pow(max(0, 1 - pow(abs(x / w), 3)), 1 / 3)
+        let d = 0.98 * w
+        return d * pow(max(0, 1 - pow(abs(x / w), bodyPow)), 1 / bodyPow)
     }
 
     static let light = simd_normalize(SIMD3<Float>(0.35, 0.85, 0.45))
