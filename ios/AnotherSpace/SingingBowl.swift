@@ -29,6 +29,13 @@ final class SingingBowl {
     private var Gv = SIMD3<Float>(0, 0, 0)
     private var tgtG: SIMD3<Float>?             // 손이 바라는 쥔 자리
     private var tgtA = SIMD3<Float>(0, -1, 0)   // 바라는 기울기
+    private var rigid = false                   // 손으로 직접 쥠 (드럼 스틱처럼 손에 붙어 움직임)
+    private var tgtPrev: SIMD3<Float>?          // 지난 화면의 쥔 자리 (화면 사이를 이어서 — 빠르게 휘둘러도 건너뛰지 않게)
+    /// 지금 말렛 자리 (그릇 자리 기준: 자루 끝·머리) — 손으로 잡는 판정용
+    var ends: (SIMD3<Float>, SIMD3<Float>) {
+        let tr = mallet.transform
+        return (tr.translation, tr.translation + tr.rotation.act(SIMD3<Float>(Self.headAt, 0, 0)))
+    }
     private var calm: Float = 0                 // 놓인 뒤 거의 안 움직인 시간
     private var tidy: Float = 1                 // 그릇 위에 멈춘 말렛을 제자리로 옮기는 정도
     private var tidyFrom = Transform()
@@ -174,9 +181,34 @@ final class SingingBowl {
         tgtA = simd_length(axis) > 0.01 ? simd_normalize(axis) : SIMD3<Float>(0, -1, 0)
     }
 
+    /// 손으로 직접 쥠 (그릇 자리 기준 자루 끝·머리 자리 — 쥔 순간 손에 대한 말렛 자리를 그대로 지킨 값). 드럼 스틱처럼 손을 바로 따르고,
+    /// 머리만 아주 단단한 용수철로 매달려 그릇을 치면 튕겨 올랐다가 제자리로 (스틱 반동)
+    func holdRigid(e: SIMD3<Float>, h: SIMD3<Float>) {
+        let d = h - e
+        guard simd_length(d) > 1e-4 else { return }
+        let ax = simd_normalize(d)
+        if !held { tgtPrev = nil }
+        holdAxis(grip: e + ax * Self.gripAt + c, axis: ax, dt: 0)
+        rigid = true
+    }
+
+    /// 손을 폄: 자루 끝·머리가 손에서 움직이던 빠르기 그대로 (두 점이 다르게 움직였으면 돌면서) 날아감
+    func releaseRigid(vE: SIMD3<Float>, vH: SIMD3<Float>) {
+        guard held else { return }
+        held = false
+        rigid = false
+        tgtG = nil
+        tgtPrev = nil
+        calm = 0
+        func cap(_ v: SIMD3<Float>) -> SIMD3<Float> { simd_length(v) > 12 ? v * (12 / simd_length(v)) : v }
+        Ev = cap(vE); Hv = cap(vH)
+    }
+
     func release() {
         guard held else { return }
         held = false
+        rigid = false
+        tgtPrev = nil
         tgtG = nil
         calm = 0
         // 손이 움직이던 빠르기를 그대로 지니고 떨어짐
@@ -231,10 +263,12 @@ final class SingingBowl {
             let n = max(1, Int((fdt / (1.0 / 240)).rounded(.up)))
             let h = fdt / Float(n)
             var hitN: SIMD3<Float>? = nil, hitGap: Float = 1
-            for _ in 0..<n {
-                // 쥔 자리: 손을 30ms 늦게 부드럽게 따름 (손짓이 띄엄띄엄 와도 매 화면 이어서)
+            let tp = tgtPrev ?? tg
+            for si in 0..<n {
+                // 쥔 자리: 손으로 직접 쥐었으면 손을 바로 따름(지난 화면 자리에서 이번 자리까지 나눠 이어서),
+                // 멀리서 집었으면 30ms 늦게 부드럽게
                 let g0 = G
-                var dG = (tg - G) * min(1, h / 0.03)
+                var dG = rigid ? (tp + (tg - tp) * (Float(si + 1) / Float(n)) - G) : (tg - G) * min(1, h / 0.03)
                 // 그릇에 닿아 있는 동안: 손이 그릇 쪽으로 밀면 말렛은 그 자리에 멈춤(마찰 1.2) — 미는 힘보다 옆으로 크게 움직일 때만 미끄러짐.
                 // 0.5.58은 닿은 뒤에도 손을 따라 겉면을 미끄러져 휙 지나갔음 (치고 멈추는 것과 스쳐 지나가는 것이 같아 보임)
                 if touching, let cn = contactN {
@@ -249,8 +283,10 @@ final class SingingBowl {
                 Gv = (G - g0) / h
                 // 머리: 바라는 자리(쥔 자리 + 기울기)로 용수철처럼 끌림 + 관성 (감쇠 0.7)
                 let want = G + tgtA * (Self.headAt - Self.gripAt)
-                let w: Float = 26
-                let acc = (want - H) * (w * w) - (Hv - Gv) * (2 * 0.7 * w)
+                // 직접 쥠: 단단하게(ω 60, 감쇠 0.5) — 손목을 돌리면 바로 따라 돌고, 치면 짧게 튕겼다 돌아옴
+                let w: Float = rigid ? 60 : 26
+                let zeta: Float = rigid ? 0.5 : 0.7
+                let acc = (want - H) * (w * w) - (Hv - Gv) * (2 * zeta * w)
                 Hv += acc * h
                 let hl = simd_length(Hv)
                 if hl > 20 { Hv *= 20 / hl }
@@ -275,7 +311,7 @@ final class SingingBowl {
                         if sp > 0.05 && (abs(n2.y) < 0.8 || rx > 0.065) { strike(sp) }     // 옆면·테두리 (그릇 위 가운데·방석은 소리 없음)
                     }
                     H += p
-                    if into > 0 { Hv += pn * into * 1.3 }
+                    if into > 0 { Hv += pn * into * (rigid ? 1.45 : 1.3) }      // 그릇 쪽 빠르기를 뒤집어 튕김 (직접 쥠: 45%)
                 }
                 // 자루가 그릇·윗면을 뚫으면 쥔 자리째 밀어냄 (손이 그릇 속으로 들어가도 말렛은 겉에 머묾)
                 let e0 = E, h0 = H
@@ -287,6 +323,7 @@ final class SingingBowl {
                 }
                 if gap > 0.01 { touching = false }
             }
+            tgtPrev = tg
             rubCheck(hitN, hitGap, fdt)
             place()
         } else if !sleeping && fdt > 0 {

@@ -269,6 +269,9 @@ final class HomeCat {
     private var hits = 0
     private var hitsMax = 4
     private var ballHeld = false                 // 내가 손으로 집고 있음
+    private var ballW = SIMD3<Float>(0, 0, 0)    // 던진 공이 도는 빠르기 (손목이 돌던 그대로)
+    /// 손으로 직접 잡는 판정용 (ExploreSession)
+    var ballEntity: Entity? { ball }
     private var nav = PetNav()                    // 공까지 돌아가는 길
     private var heldAt = SIMD3<Float>(0, 0, 0)
     private var ballAir: (SIMD3<Float>, SIMD3<Float>)?    // 던져서 날아가는 중 (자리, 빠르기)
@@ -554,8 +557,9 @@ final class HomeCat {
     }
 
     /// 털실 공을 손으로 집음: 공이 손을 따라오고, 고양이는 다가와 엉덩이를 씰룩이며 노림
-    func holdBall(at p: SIMD3<Float>) {
+    func holdBall(at p: SIMD3<Float>, rot: simd_quatf? = nil) {
         guard ball != nil else { return }
+        if let r = rot { ballSpin = r }                                   // 쥔 손이 돌면 공도 같이 돎
         playUntil = t + 12
         if !ballHeld {
             ballHeld = true
@@ -574,8 +578,9 @@ final class HomeCat {
     }
 
     /// 놓음: 손의 빠르기 그대로 날아가 떨어져 통통 튀고 굴러감 → 쫓아가 덮침
-    func releaseBall(vel: SIMD3<Float>) {
+    func releaseBall(vel: SIMD3<Float>, spin: SIMD3<Float> = .zero) {
         guard ballHeld else { return }
+        ballW = simd_length(spin) > 30 ? spin * (30 / simd_length(spin)) : spin
         playUntil = t + 12
         ballHeld = false
         var v = vel
@@ -1162,7 +1167,6 @@ final class HomeCat {
             heldAt = HomeDog.heldSpot(heldAt, c, radius: 0.047)       // 바닥 아래·벽 너머로 사라지지 않게
             ballPos = SIMD2<Float>(heldAt.x, heldAt.z)
             b.position = heldAt
-            ballSpin = simd_quatf(angle: dt * 1.5, axis: [0, 1, 0]) * ballSpin
             b.orientation = ballSpin
             return
         }
@@ -1178,6 +1182,9 @@ final class HomeCat {
                 if air.1.y < -1.2 {
                     air.1.y = -air.1.y * 0.35
                     air.1.x *= 0.7; air.1.z *= 0.7
+                    // 바닥에 닿으면 구르는 쪽으로 도는 빠르기가 맞춰짐 (미끄러지며 튕기지 않게)
+                    let hv = SIMD3<Float>(air.1.x, 0, air.1.z)
+                    ballW = ballW * 0.3 + SIMD3<Float>(hv.z, 0, -hv.x) / 0.045 * 0.7
                     Sfx.play("cup_clink1", in: b, at: .zero, gain: -34)
                 } else {
                     ballPos = SIMD2<Float>(np.x, np.z)
@@ -1190,8 +1197,9 @@ final class HomeCat {
             air.0 = np
             ballAir = air
             ballPos = SIMD2<Float>(np.x, np.z)
-            let hv = SIMD3<Float>(air.1.x, 0, air.1.z)
-            if simd_length(hv) > 0.05 { ballSpin = simd_quatf(angle: simd_length(hv) * dt / 0.045, axis: simd_normalize(SIMD3<Float>(hv.z, 0, -hv.x))) * ballSpin }
+            // 날아가는 동안은 놓을 때 돌던 그대로 돎 (공기 저항으로 조금씩 줄어듦)
+            let wl = simd_length(ballW)
+            if wl > 1e-3 { ballSpin = simd_quatf(angle: wl * dt, axis: ballW / wl) * ballSpin; ballW *= max(0, 1 - dt * 0.3) }
             b.position = np
             b.orientation = ballSpin
             return

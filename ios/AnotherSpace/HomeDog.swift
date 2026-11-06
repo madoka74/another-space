@@ -98,6 +98,10 @@ final class HomeDog {
     private var heldAt = SIMD3<Float>(0, 0, 0)
     private var stickAir: (SIMD3<Float>, SIMD3<Float>)?     // 날아가는 중 (자리, 빠르기)
     private var stickSpin: Float = 0
+    private var heldRot: simd_quatf?                                  // 손에 쥔 막대의 방향 (쥔 손을 그대로 따름)
+    private var airRot: simd_quatf?, airSpin = SIMD3<Float>(0, 0, 0)  // 던진 막대: 방향과 도는 빠르기 (손이 돌던 그대로)
+    /// 손으로 직접 잡는 판정용 (ExploreSession)
+    var stickEntity: Entity? { stick }
     private var pickT: Float = 0                            // 막대 앞에서 고개 숙여 무는 중
     private var nav = PetNav()                              // 막대·나에게 가는 길 (가구를 돌아서)
     private var fetchRest: Float = 0                        // 이때까지는 혼자 막대 놀이를 고르지 않음 (막대가 닿지 않는 곳에 있어 포기했을 때)
@@ -338,8 +342,9 @@ final class HomeDog {
     }
 
     /// 막대를 손으로 집음: 막대가 손을 따라오고, 설이는 앞에 와서 놀자 자세로 들썩이며 기다림
-    func holdStick(at p: SIMD3<Float>) {
+    func holdStick(at p: SIMD3<Float>, rot: simd_quatf? = nil) {
         guard stick != nil else { return }
+        heldRot = rot
         playUntil = t + 12
         if carrying { carrying = false }
         if !stickHeld {
@@ -355,7 +360,7 @@ final class HomeDog {
     }
 
     /// 놓음: 손의 빠르기 그대로 날아가 떨어짐 → 달려가 물어 옴
-    func releaseStick(vel: SIMD3<Float>) {
+    func releaseStick(vel: SIMD3<Float>, spin: SIMD3<Float> = .zero) {
         guard stickHeld else { return }
         playUntil = t + 12
         stickHeld = false
@@ -364,6 +369,12 @@ final class HomeDog {
         if sp > 8 { v *= 8 / sp }
         stickAir = (heldAt, v)
         stickSpin = 0
+        // 손에 쥔 방향 그대로 날아가며, 놓을 때 손목이 돌던 빠르기로 돎 (초당 25 rad 까지)
+        airRot = heldRot ?? stick?.orientation
+        var w = spin
+        if simd_length(w) > 25 { w *= 25 / simd_length(w) }
+        airSpin = w
+        heldRot = nil
         fetchRest = 0
         if act != .leave && act != .enter {
             if onFurniture { wantFetch = true } else { bark(-4); start(.fetch, 15) }
@@ -958,11 +969,14 @@ final class HomeDog {
         if stickHeld {
             // 손에 든 막대: 바닥 위·방 안에만 (손을 바닥 쪽으로 내려도 바닥 아래로 사라지지 않게, 벽 너머로 넘어가지 않게)
             // 방향은 내가 바라보는 쪽과 직각으로 가로로 듦 (예전엔 강아지 그림 판 방향을 따라 손을 움직이면 엉뚱하게 돌아갔음)
-            let p = Self.heldSpot(heldAt, c)
+            // 손으로 직접 쥐었으면 쥔 손의 방향 그대로 — 막대 끝까지 바닥·벽 밖에 (세워 쥐면 아래 끝이 바닥 속으로 들어가지 않게)
+            let rot = heldRot ?? simd_quatf(angle: atan2(-c.fwd.x, -c.fwd.y), axis: [0, 1, 0]) * simd_quatf(angle: .pi / 2 - 0.3, axis: [0, 0, 1])
+            let ax = rot.act(SIMD3<Float>(0, 1, 0))
+            let ext = 0.135 * abs(ax.y) + 0.014
+            let p = Self.heldSpot(heldAt, c, radius: max(0.03, ext))
             heldAt = p
             s.position = p
-            let rgt = SIMD2<Float>(-c.fwd.y, c.fwd.x)
-            s.orientation = simd_quatf(angle: atan2(-rgt.y, rgt.x), axis: [0, 1, 0]) * simd_quatf(angle: .pi / 2 - 0.3, axis: [0, 0, 1])
+            s.orientation = rot
             stickPos = SIMD2<Float>(p.x, p.z)
             return
         }
@@ -973,16 +987,31 @@ final class HomeDog {
             if st.1 && simd_length(vel) > 1 { Sfx.play("fire_pop1", in: propRoot, at: np, gain: -26) }   // 벽·가구에 탁 부딪힘
             air.1 = vel
             stickSpin += dt * min(14, simd_length(air.1) * 2.2)
-            if np.y <= floorY + 0.02 {
-                np.y = floorY + 0.02
+            // 도는 막대는 아래 끝이 먼저 바닥에 닿음 (끝 높이 = 가운데 − 반 길이 × 세로 기울기)
+            if let r = airRot {
+                let wl = simd_length(airSpin)
+                if wl > 1e-4 { airRot = simd_quatf(angle: wl * dt, axis: airSpin / wl) * r }
+            }
+            let ax = (airRot ?? s.orientation).act(SIMD3<Float>(0, 1, 0))
+            let low = 0.135 * abs(ax.y) + 0.016
+            if np.y <= floorY + low {
+                np.y = floorY + low
                 if air.1.y < -2 {
                     air.1.y = -air.1.y * 0.25
                     air.1.x *= 0.5; air.1.z *= 0.5
+                    // 끝이 먼저 닿으면 그 반동으로 눕는 쪽으로 돎 (세워진 채 튀지 않게)
+                    var hz = SIMD3<Float>(ax.x, 0, ax.z)
+                    if simd_length(hz) < 1e-3 { hz = SIMD3<Float>(1, 0, 0) }
+                    let tip = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), simd_normalize(hz))) * (ax.y > 0 ? -1 : 1)
+                    airSpin = airSpin * 0.4 + tip * (6 * abs(ax.y))
                     Sfx.play("fire_pop1", in: propRoot, at: np, gain: -24)          // 나무 막대가 바닥에 탁
                 } else {
                     stickPos = SIMD2<Float>(np.x, np.z)
-                    stickYaw = restYaw(stickPos, atan2(air.1.x, air.1.z), c)
+                    // 누운 방향 = 마지막 막대 방향 (가로로 놓임)
+                    let pref = simd_length(SIMD2<Float>(ax.x, ax.z)) > 0.2 ? atan2(ax.z, -ax.x) : atan2(air.1.x, air.1.z)
+                    stickYaw = restYaw(stickPos, pref, c)
                     stickAir = nil
+                    airRot = nil
                     s.position = np
                     return
                 }
@@ -991,9 +1020,13 @@ final class HomeDog {
             stickAir = air
             stickPos = SIMD2<Float>(np.x, np.z)
             s.position = np
-            let hv = SIMD2<Float>(air.1.x, air.1.z)
-            let ax = simd_length(hv) > 0.05 ? simd_normalize(SIMD3<Float>(hv.y, 0, -hv.x)) : SIMD3<Float>(1, 0, 0)
-            s.orientation = simd_quatf(angle: stickSpin, axis: ax) * simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+            if let r = airRot {
+                s.orientation = r
+            } else {
+                let hv = SIMD2<Float>(air.1.x, air.1.z)
+                let sa = simd_length(hv) > 0.05 ? simd_normalize(SIMD3<Float>(hv.y, 0, -hv.x)) : SIMD3<Float>(1, 0, 0)
+                s.orientation = simd_quatf(angle: stickSpin, axis: sa) * simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+            }
             return
         }
         if !c.room(stickPos) {                                   // 벽 너머에 놓였으면 방 안 가장 가까운 자리로 (강아지가 벽 앞에 붙박이지 않게)

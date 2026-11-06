@@ -40,12 +40,7 @@ struct ExploreView: View {
         .simultaneousGesture(DragGesture().targetedToEntity(where: .has(GrabTag.self)).onChanged { v in
             s.dragPanel(v.entity, to: v.convert(v.location3D, from: .local, to: .scene))
         })
-        // 장난감(털실 공·막대)을 집어 옮기고 놓으면 던짐
-        .simultaneousGesture(DragGesture(minimumDistance: 0.01).targetedToEntity(where: .has(ToyTag.self)).onChanged { v in
-            s.dragToy(v.entity, to: v.convert(v.location3D, from: .local, to: .scene))
-        }.onEnded { v in
-            s.dropToy(v.entity)
-        })
+        // 장난감(털실 공·막대·싱잉볼 말렛)은 손을 뻗어 직접 쥐어야 잡힘 — 손 추적으로 (ExploreSession.handGrabTick). 멀리서 집기 손짓으로는 안 잡힘
         // 가구 맞추기: 상자를 집어 끌면 옮김, 두 손으로 집어 벌리거나 좁히면 크기를 바꿈
         .simultaneousGesture(DragGesture(minimumDistance: 0.01).targetedToEntity(where: .has(FurnTag.self)).onChanged { v in
             s.dragFurn(v.entity, to: v.convert(v.location3D, from: .local, to: .scene))
@@ -387,7 +382,11 @@ final class ExploreSession {
     @ObservationIgnored private var tipUntil: Float = 0
     @ObservationIgnored private var seenRooms: Set<Int> = []
     @ObservationIgnored private var tipsShown = Set<String>()              // 안내판·테마 판을 옮겨 두었으면 그 자리에 둠 (닫힐 때까지)
-    @ObservationIgnored private var toyTrail: [(Float, SIMD3<Float>)] = []   // 장난감을 끄는 동안의 자리 (던지는 빠르기)
+    /// 손으로 직접 쥔 장난감 (손마다 하나): 이름, 쥔 순간 손(손목 앵커)에 대한 장난감 자리, 지난 0.15초 장난감 자리(던지는 빠르기·돌기), 편 화면 수
+    private struct HandGrab { var name: String; var rel: simd_float4x4; var trail: [(Double, simd_float4x4)]; var openN: Int }
+    @ObservationIgnored private var grabs: [Int: HandGrab] = [:]
+    @ObservationIgnored private var handShut = [false, false]          // 손을 쥠(집거나 주먹) — 바뀌는 순간에만 잡기를 봄
+    @ObservationIgnored private var lastGrabT: Float = -9
     @ObservationIgnored private var docentShow: Float = 0
     @ObservationIgnored private var themeQuiet: Float = 0     // 테마를 바꾼 직후엔 알림판을 띄우지 않음
     @ObservationIgnored private var badgeT: Float = 0
@@ -462,9 +461,6 @@ final class ExploreSession {
     @ObservationIgnored private var blankyIn: BlankyIndoor?
     @ObservationIgnored private var bowl: SingingBowl?
     @ObservationIgnored private var bowlTry: Float = 0
-    @ObservationIgnored private var malletT: Float = 0
-    @ObservationIgnored private var malletHand: Int?            // 말렛을 바로 쥔 손 (0 왼손, 1 오른손)
-    @ObservationIgnored private var malletFar = false           // 멀리서 집기 손짓으로 집음 (손짓 위치를 따름)
     @ObservationIgnored private var blankySeats: (room: Int, at: Float, list: [(SIMD2<Float>, SIMD2<Float>, Float)]) = (0, -100, [])
     @ObservationIgnored private var stillT: Float = 0
     @ObservationIgnored private var handPts: [SIMD3<Float>] = []        // 손바닥 가운데 (저장 좌표)
@@ -917,63 +913,127 @@ final class ExploreSession {
         }
     }
 
-    // MARK: 장난감 집어 던지기
-    func dragToy(_ e: Entity, to p: SIMD3<Float>) {
-        lastUITap = t
-        guard let f = fit else { return }
-        let sp = f.toSaved(p)
-        toyTrail.append((t, sp))
-        if toyTrail.count > 12 { toyTrail.removeFirst() }
-        if e.name == "catball" { cat?.holdBall(at: sp) } else if e.name == "dogstick" { dog?.holdStick(at: sp) }
-        else if e.name == "bowlmallet", let b = bowl {
-            let dt = max(0.001, min(0.1, t - malletT))
-            malletT = t
-            var rt = simd_cross(fwd, SIMD3<Float>(0, 1, 0))
-            rt.y = 0
-            rt = simd_length(rt) > 0.01 ? simd_normalize(rt) : SIMD3<Float>(1, 0, 0)
-            let side: Float = pinchClosed[0] && !pinchClosed[1] ? -1 : 1          // 집은 손 (왼손만 집고 있으면 왼손)
-            // 손을 뻗어 말렛을 바로 쥐었으면(손바닥이 집은 자리 20cm 안) 그 손을 매 화면 그대로 따름 — 집기 손짓의 위치 대신
-            if malletHand == nil && !malletFar { malletHand = handPose(near: p).map { $0.0 }; malletFar = malletHand == nil }
-            if malletHand == nil {
-                b.hold(grip: sp, eye: f.toSaved(head), right: f.dirToSaved(rt), side: side, dt: dt)
+    // MARK: 장난감을 손으로 직접 쥐고 던지기 (비전 드럼 스틱 쥐기 방식)
+    // - 손 추적(지금 + 22ms 예측 — 화면에 보일 때의 손)을 매 화면 받아, 엄지·검지를 집거나 주먹을 쥐는 '순간'에
+    //   쥔 자리(집은 두 손가락 사이 / 주먹이면 손바닥 앞) 4cm 안에 장난감 겉면이 있으면 잡음
+    // - 잡은 순간 손(손목 앵커 틀)에 대한 장난감 자리를 기억해 그대로 붙임 → 쥔 각도·자리 그대로, 손목을 돌리면 같이 돎
+    // - 손을 펴면 놓음: 마지막 0.1초 동안 움직이던 빠르기·돌던 빠르기 그대로 날아감 (놓은 것은 다시 물리로)
+    // 손가락이 장난감에 가려 '추적 안 됨'이 와도 시스템이 짐작한 관절 자리를 씀 (비전 드럼 교훈 — 안 그러면 쥔 동안 자꾸 놓침)
+    private func handGrabTick() {
+        guard let hp = hands, hp.state == .running else { releaseAll(); return }
+        let pred = hp.handAnchors(at: CACurrentMediaTime() + 0.022)
+        for (k, a) in [pred.leftHand, pred.rightHand].enumerated() {
+            guard let a, a.isTracked, let sk = a.handSkeleton else {
+                // 손이 안 보이면 잠깐(0.25초)은 쥔 채로 두고, 그 뒤엔 그 자리에 놓음
+                if var g = grabs[k] { g.openN += 1; grabs[k] = g; if g.openN > 12 { endGrab(k) } }
+                handShut[k] = false
+                continue
             }
+            let M = a.originFromAnchorTransform
+            func jp(_ n: HandSkeleton.JointName) -> SIMD3<Float> { simd_make_float3((M * sk.joint(n).anchorFromJointTransform).columns.3) }
+            let th = jp(.thumbTip), ix = jp(.indexFingerTip), md = jp(.middleFingerTip), w = jp(.wrist)
+            let palm = (jp(.middleFingerKnuckle) + jp(.indexFingerKnuckle) + jp(.littleFingerKnuckle)) / 3 * 0.7 + w * 0.3
+            let pinch = simd_distance(th, ix)
+            let fist = simd_distance(md, palm) < 0.055 && simd_distance(ix, palm) < 0.065
+            // 쥠/폄 사이에 틈(히스테리시스): 쥘 땐 2cm 안, 펼 땐 4cm 넘게 — 쥔 손가락이 조금 흔들려도 떨어뜨리지 않게
+            let shut = handShut[k] ? (pinch < 0.04 || fist) : (pinch < 0.02 || fist)
+            if var g = grabs[k] {
+                if shut {
+                    g.openN = 0
+                    let W = M * g.rel
+                    g.trail.append((CACurrentMediaTime(), W))
+                    while let f = g.trail.first, CACurrentMediaTime() - f.0 > 0.15 { g.trail.removeFirst() }
+                    grabs[k] = g
+                    moveGrabbed(g.name, W)
+                } else {
+                    g.openN += 1
+                    grabs[k] = g
+                    if g.openN >= 2 { endGrab(k) }                       // 두 화면 연달아 폈을 때 놓음 (한 화면 튐은 무시)
+                }
+            } else if shut && !handShut[k] {
+                let at = fist ? palm + simd_normalize(jp(.middleFingerKnuckle) - w) * 0.02 : (th + ix) / 2
+                if let (name, W) = nearestToy(at, within: 0.04), !grabs.values.contains(where: { $0.name == name }) {
+                    grabs[k] = HandGrab(name: name, rel: M.inverse * W, trail: [(CACurrentMediaTime(), W)], openN: 0)
+                    lastGrabT = t
+                    lastUITap = t
+                    moveGrabbed(name, W)
+                }
+            }
+            handShut[k] = shut
         }
     }
 
-    /// 집은 자리 20cm 안에 손바닥이 있는 손: (손 번호, 쥔 자리, 말렛이 뻗는 쪽 — 망치 쥐듯 엄지 쪽으로, 손등 쪽으로 조금)
-    private func handPose(near wp: SIMD3<Float>?, hand: Int? = nil) -> (Int, SIMD3<Float>, SIMD3<Float>)? {
-        guard let hp = hands, hp.state == .running else { return nil }
-        var best: (Float, Int, SIMD3<Float>, SIMD3<Float>)? = nil
-        for (k, a) in [hp.latestAnchors.leftHand, hp.latestAnchors.rightHand].enumerated() {
-            if let h = hand, h != k { continue }
-            guard let a, a.isTracked, let sk = a.handSkeleton else { continue }
-            func jp(_ n: HandSkeleton.JointName) -> SIMD3<Float>? {
-                let j = sk.joint(n)
-                guard j.isTracked else { return nil }
-                return simd_make_float3((a.originFromAnchorTransform * j.anchorFromJointTransform).columns.3)
-            }
-            guard let w = jp(.wrist), let m = jp(.middleFingerKnuckle), let i = jp(.indexFingerKnuckle), let l = jp(.littleFingerKnuckle) else { continue }
-            let palm = (m + i + l) / 3 * 0.7 + w * 0.3
-            let dd = wp.map { simd_distance(palm, $0) } ?? 0
-            guard wp == nil || dd < 0.2, best == nil || dd < best!.0 else { continue }
-            let across = simd_length(i - l) > 1e-3 ? simd_normalize(i - l) : SIMD3<Float>(1, 0, 0)
-            let fwdH = simd_length(m - w) > 1e-3 ? simd_normalize(m - w) : SIMD3<Float>(0, 0, -1)
-            best = (dd, k, palm, simd_normalize(across * 0.85 + fwdH * 0.5))
+    /// 쥔 자리 p(장면 좌표) 가까이의 장난감: 겉면까지 거리가 within 안에서 가장 가까운 것 (이름, 장난감의 장면 자리)
+    private func nearestToy(_ p: SIMD3<Float>, within: Float) -> (String, simd_float4x4)? {
+        var best: (Float, String, simd_float4x4)? = nil
+        func seg(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
+            let ab = b - a
+            let u = max(0, min(1, simd_dot(p - a, ab) / max(1e-6, simd_length_squared(ab))))
+            return simd_distance(p, a + ab * u)
         }
-        return best.map { ($0.1, $0.2, $0.3) }
+        func consider(_ name: String, _ e: Entity?, _ dist: (simd_float4x4) -> Float) {
+            guard let e, e.isEnabled, e.parent != nil else { return }
+            let W = e.transformMatrix(relativeTo: nil)
+            let d = dist(W)
+            if d < within, best == nil || d < best!.0 { best = (d, name, W) }
+        }
+        func pt(_ W: simd_float4x4, _ l: SIMD3<Float>) -> SIMD3<Float> { simd_make_float3(W * SIMD4<Float>(l, 1)) }
+        consider("dogstick", dog?.stickEntity) { W in seg(pt(W, [0, -0.135, 0]), pt(W, [0, 0.135, 0])) - 0.013 }
+        consider("catball", cat?.ballEntity) { W in simd_distance(p, pt(W, .zero)) - 0.045 }
+        consider("bowlmallet", bowl?.mallet) { W in
+            min(seg(pt(W, .zero), pt(W, [SingingBowl.headAt, 0, 0])) - SingingBowl.stickR, simd_distance(p, pt(W, [SingingBowl.headAt, 0, 0])) - SingingBowl.headR)
+        }
+        return best.map { ($0.1, $0.2) }
     }
 
-    func dropToy(_ e: Entity) {
-        lastUITap = t
-        // 놓기 직전 0.12초 동안 움직인 빠르기로 던짐
-        var v = SIMD3<Float>(0, 0, 0)
-        if let last = toyTrail.last, let first = toyTrail.last(where: { last.0 - $0.0 >= 0.1 }) ?? toyTrail.first, last.0 - first.0 > 0.01 {
-            v = (last.1 - first.1) / (last.0 - first.0)
-        }
-        toyTrail.removeAll()
-        if e.name == "catball" { cat?.releaseBall(vel: v) } else if e.name == "dogstick" { dog?.releaseStick(vel: v) }
-        else if e.name == "bowlmallet" { bowl?.release(); malletHand = nil; malletFar = false }
+    /// 장난감의 부모 기준 자리로 바꿈
+    private func local(_ name: String, _ W: simd_float4x4) -> Transform? {
+        let e: Entity? = name == "dogstick" ? dog?.stickEntity : (name == "catball" ? cat?.ballEntity : bowl?.mallet)
+        guard let par = e?.parent else { return nil }
+        return Transform(matrix: par.transformMatrix(relativeTo: nil).inverse * W)
     }
+
+    private func moveGrabbed(_ name: String, _ W: simd_float4x4) {
+        guard let tr = local(name, W) else { return }
+        switch name {
+        case "dogstick": dog?.holdStick(at: tr.translation, rot: tr.rotation)
+        case "catball": cat?.holdBall(at: tr.translation, rot: tr.rotation)
+        default: bowl?.holdRigid(e: tr.translation, h: tr.translation + tr.rotation.act(SIMD3<Float>(SingingBowl.headAt, 0, 0)))
+        }
+    }
+
+    private func endGrab(_ k: Int) {
+        guard let g = grabs.removeValue(forKey: k) else { return }
+        lastGrabT = t
+        lastUITap = t
+        // 놓기 직전 0.1초(없으면 있는 만큼) 동안의 움직임 — 부모 기준으로
+        guard let last = g.trail.last, let tl = local(g.name, last.1) else { return }
+        let first = g.trail.last(where: { last.0 - $0.0 >= 0.08 }) ?? g.trail.first!
+        let dt = Float(last.0 - first.0)
+        let tf = local(g.name, first.1) ?? tl
+        var v = SIMD3<Float>(0, 0, 0), wv = SIMD3<Float>(0, 0, 0)
+        if dt > 0.01 {
+            v = (tl.translation - tf.translation) / dt
+            let dq = tl.rotation * tf.rotation.inverse
+            var ang = dq.angle
+            var ax = dq.axis
+            if ang > .pi { ang -= 2 * .pi }
+            if !(ax.x.isFinite && ax.y.isFinite && ax.z.isFinite) { ax = .zero; ang = 0 }
+            wv = ax * (ang / dt)
+        }
+        switch g.name {
+        case "dogstick": dog?.releaseStick(vel: v, spin: wv)
+        case "catball": cat?.releaseBall(vel: v, spin: wv)
+        default:
+            // 말렛: 자루 끝·머리 두 점의 빠르기 (돌던 것은 두 점 빠르기 차이로 이어짐)
+            let h = SIMD3<Float>(SingingBowl.headAt, 0, 0)
+            let vE = dt > 0.01 ? v : .zero
+            let vH = dt > 0.01 ? ((tl.translation + tl.rotation.act(h)) - (tf.translation + tf.rotation.act(h))) / dt : .zero
+            bowl?.releaseRigid(vE: vE, vH: vH)
+        }
+    }
+
+    private func releaseAll() { for k in Array(grabs.keys) { endGrab(k) } }
 
     private func faceDocent(_ card: Entity) {
         let to = head - card.position
@@ -1540,6 +1600,7 @@ final class ExploreSession {
         catTick(dt)
         dogTick(dt)
         blankyTick(dt)
+        handGrabTick()
         bowlTick(dt)
         themeFeatures(dt)
     }
@@ -1779,10 +1840,6 @@ final class ExploreSession {
         }
         guard want else { return }
         if let b = bowl {
-            // 바로 쥔 말렛: 손 추적을 매 화면 따름 (집기 손짓 바뀜을 기다리지 않음)
-            if let hi = malletHand, let f = fit, let (_, gp, ax) = handPose(near: nil, hand: hi) {
-                b.holdAxis(grip: f.toSaved(gp), axis: f.dirToSaved(ax), dt: dt)
-            }
             b.tick(dt)
             return
         }
@@ -2531,7 +2588,7 @@ final class ExploreSession {
             let kp = kj.isTracked ? simd_make_float3((a.originFromAnchorTransform * kj.anchorFromJointTransform).columns.3) : (tp + ip) / 2
             let scrollable = (docentCard?.isEnabled ?? false) || (starCard?.isEnabled ?? false)
             let still = !scrollable || simd_distance(kp, pinchClosePos[i]) < 0.03
-            pinchRel.append((t: t, ok: inView && still && t - pinchCloseAt[i] < 0.5, state: st))
+            pinchRel.append((t: t, ok: inView && still && t - pinchCloseAt[i] < 0.5 && grabs[i] == nil && t - lastGrabT > 0.6, state: st))
         }
     }
 
@@ -3124,6 +3181,8 @@ final class ExploreSession {
     /// 탭 하나: 열쇠·그림 버튼이면 바로 처리, 그 밖(탭 받는 상자)이면 0.4초 안에 또 오는지 기다림
     func tapped(_ e: Entity, at point: SIMD3<Float>? = nil, system: Bool = true, when: Float? = nil) {
         if system && !claimSystemTap() { return }
+        // 손으로 장난감을 쥐거나 놓은 손짓은 탭이 아님 (그 손짓으로 시스템 탭이 같이 와도 강아지·메뉴가 반응하지 않게)
+        if !grabs.isEmpty || t - lastGrabT < 0.6 { pendingTap = nil; return }
         let now = when ?? t                                         // 손 추적 탭은 실제로 손을 놓은 때 (싱글·더블 간격을 손짓 시각으로 잼)
         if furnMode { furnTap(e, point); return }
         var cur: Entity? = e
