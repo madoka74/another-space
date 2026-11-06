@@ -54,7 +54,7 @@ enum BlankyMesh {
     static let hollowY: Float = 0.199                           // 배 구멍 가운데 (등뼈 = 엉덩이 마디 기준, 바닥에서 0.639)
     // 머리 (눈·일자를 앞면에 붙일 때만 씀 — 껍데기와 같은 식): 0.5.66 부터 사진처럼 둥근 기둥 머리에 반구 꼭대기.
     // 반지름 headR, 앞뒤 = 좌우의 0.98배, 단면 초타원 2.4제곱 (0.5.65 까지: 반폭 0.0645, 앞뒤 0.059, 3제곱 — 앞뒤가 납작했음)
-    static let headR: Float = 0.07
+    static let headR: Float = 0.0635                            // 0.5.67: 0.07 은 머리가 몸통만큼 커 무거워 보였음 (사진: 머리 폭 ≈ 배 폭의 3/4)
     static let bodyPow: Float = 2.4
     // 팔: 뿌리에서 손목까지 길이 s 마다 몸 바깥쪽 기울기(라디안) — 그림처럼 어깨 비탈을 따라 벌어졌다 손 쪽에서 살짝 안으로 (껍데기 계산과 같은 표)
     static let armLen: Float = 0.357
@@ -62,10 +62,10 @@ enum BlankyMesh {
     static let armTh: [Float] = [0.44, 0.355, 0.31, 0.225, 0.115, 0.065, 0.03]
     static let legLen: Float = 0.405
     static let thigh: Float = 0.21, shin: Float = 0.23           // 앉기 계산용 (무릎이 휘는 곳 가운데까지 / 그 아래 발바닥까지)
-    /// 앉을 때 엉덩이 마디를 앉는 면보다 이만큼 위에 (키 1 기준). 껍데기에서 잰 값: 엉덩이(움직이지 않는 몸) 아래 끝 0.4287 (0.5.65 까지 껍데기 0.432),
+    /// 앉을 때 엉덩이 마디를 앉는 면보다 이만큼 위에 (키 1 기준). 껍데기에서 잰 값: 엉덩이(움직이지 않는 몸) 아래 끝 0.425 (0.5.67 껍데기; 0.5.66 0.4287, 0.5.65 까지 0.432),
     /// 눕힌 허벅지 아랫면은 마디에서 0.035~0.043 아래. 0.5.63 0.045 는 엉덩이가 떴고, 0.5.64 0.012 는 허벅지가 파묻혔음 →
     /// 엉덩이를 면에 닿게 두고, 면 아래로 내려가는 허벅지 살은 Pose.seatY 로 면 위에 눌러 폄 (앉은 사람 허벅지가 눌려 펴지듯)
-    static let sitOn: Float = 0.008
+    static let sitOn: Float = 0.0115
     static let M = 24                                            // 팔다리 곡선 점 수
 
     static func lerp(_ t: [(Float, Float)], _ y: Float) -> Float {
@@ -373,7 +373,9 @@ final class BlankySkin {
 
     /// spine: 등뼈 돌림 (골반 기준), limbs: 왼팔·오른팔·왼다리·오른다리 (앞으로, 바깥으로, 굽힘, 굽는 면 돌림)
     /// contact: 앉는 면 (골반 기준 높이, 앞 모서리 z, 세기) — 면보다 아래로 내려간 점을 면 위로 부드럽게 올려 폄 (모서리 앞쪽만)
-    func update(spine: simd_quatf, limbs: [SIMD4<Float>], contact: SIMD3<Float>? = nil) {
+    /// rig: 이 자세의 골반·등뼈·손 자리 놓기 — 휜 껍데기를 담을 때 함께 함 (따로 먼저 놓으면, 계산이 끝나기 전 한두 장 동안
+    /// 등뼈에 붙은 몸(안 휘는 부분)과 휜 팔다리가 서로 다른 자세라 이음매가 벌어져 껍데기가 깨져 보였음 — 0.5.66)
+    func update(spine: simd_quatf, limbs: [SIMD4<Float>], contact: SIMD3<Float>? = nil, rig rig0: @escaping (SIMD3<Float>) -> Void = { _ in }) {
         let Rs = simd_matrix3x3(spine), RsT = Rs.transpose
         var P: [[SIMD3<Float>]] = [], R: [[simd_float3x3]] = []
         for k in 0..<4 {
@@ -405,31 +407,35 @@ final class BlankySkin {
         // 점 1만 5천 개를 휘는 계산은 메인 스레드 밖에서 (메인은 다 된 것을 껍데기에 옮겨 담기만). 0.5.58~0.5.63 은 메인에서 해서
         // 한 명마다 화면 한 장의 시간을 많이 먹었고, 그걸 줄이려 멀리 있는 블랭키씨 자세를 덜 자주 바꿨다가 움직임이 끊겼음.
         // 처음 한 번만 바로 (껍데기가 비어 보이지 않게). 계산 중이면 가장 최근 자세만 남겨 두었다가 끝나면 이어서
+        let hv = hand
+        let rig: () -> Void = { rig0(hv) }                              // 이 자세의 손 자리를 함께 넘김
         if !started {
             started = true
             let r = Self.compute(job)
             commit(r.0, r.1)
+            rig()
             return
         }
-        if busy { pendingJob = job; return }
-        launch(job)
+        if busy { pendingJob = (job, rig); return }
+        launch(job, rig)
     }
 
     private var started = false, busy = false
-    private var pendingJob: SkinJob?
+    private var pendingJob: (SkinJob, () -> Void)?
 
-    private func launch(_ job: SkinJob) {
+    private func launch(_ job: SkinJob, _ rig: @escaping () -> Void) {
         busy = true
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             let r = BlankySkin.compute(job)
-            Task { @MainActor [weak self] in self?.finish(r) }
+            Task { @MainActor [weak self] in self?.finish(r, rig) }
         }
     }
 
-    private func finish(_ r: ([BKVert], [BKVert])) {
+    private func finish(_ r: ([BKVert], [BKVert]), _ rig: () -> Void) {
         commit(r.0, r.1)
+        rig()
         busy = false
-        if let p = pendingJob { pendingJob = nil; launch(p) }
+        if let p = pendingJob { pendingJob = nil; launch(p.0, p.1) }
     }
 
     private func commit(_ a: [BKVert], _ b: [BKVert]) {
@@ -685,11 +691,13 @@ final class BlankyFigure {
 
     func apply(_ p: Pose) {
         // 자세는 매 화면 (0.5.59에 넣은 '멀수록 덜 자주(초당 15~30번)'는 걸음·몸짓을 끊어 보이게 해서 0.5.64에 뺌 — 화면 갱신 수와 상관 없었음)
-        pelvis.position = SIMD3<Float>(p.sway.x, BlankyMesh.hipY + p.lift, p.sway.y)
-        pelvis.orientation = BK.ry(p.pelvisYaw) * BK.rz(p.pelvisRoll)
+        let pp = SIMD3<Float>(p.sway.x, BlankyMesh.hipY + p.lift, p.sway.y)
+        let pq = BK.ry(p.pelvisYaw) * BK.rz(p.pelvisRoll)
         let sq = BK.ry(p.twist + 0.4 * p.headYaw) * BK.rx(p.lean + 0.5 * p.headPitch) * BK.rz(p.side + 0.5 * p.headRoll)
-        spine.orientation = sq
-        guard let sk = skin else { return }
+        guard let sk = skin else {
+            pelvis.position = pp; pelvis.orientation = pq; spine.orientation = sq
+            return
+        }
         // 앉는 면: 골반 기준 높이로. 엉덩이가 앉는 높이(면 + sitOn)에 3cm 안으로 내려왔을 때만 (앉고 일어서는 동안 서 있는 다리를 펴지 않게)
         var contact: SIMD3<Float>? = nil
         if let sy = p.seatY {
@@ -698,8 +706,12 @@ final class BlankyFigure {
             if w > 0 { contact = SIMD3<Float>(sy - hip, p.seatEdge, w) }
         }
         sk.update(spine: sq, limbs: [SIMD4<Float>(p.arm[0], p.armTwist[0]), SIMD4<Float>(p.arm[1], p.armTwist[1]),
-                                     SIMD4<Float>(p.leg[0], 0), SIMD4<Float>(p.leg[1], 0)], contact: contact)
-        hand.position = sk.hand
+                                     SIMD4<Float>(p.leg[0], 0), SIMD4<Float>(p.leg[1], 0)], contact: contact) { [weak self] hv in
+            // 휜 껍데기와 같은 때에 놓음 (위 update 설명)
+            guard let self else { return }
+            self.pelvis.position = pp; self.pelvis.orientation = pq; self.spine.orientation = sq
+            self.hand.position = hv
+        }
     }
 
     /// 빛 구슬 떠오르내림은 장면에 들어간 뒤 한 번 RealityKit 되풀이 움직임으로 맡김 (앱이 매 화면 옮기지 않게 — 기준서 5-0)
