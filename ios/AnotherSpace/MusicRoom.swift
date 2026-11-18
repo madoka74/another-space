@@ -1,0 +1,1872 @@
+import Foundation
+import UIKit
+import RealityKit
+import MusicKit
+import simd
+
+/// LP 랙의 등(spine) — 탭하면 그 앨범을 꺼내고, 잡고 좌우로 끌면 랙을 넘김
+struct LPRackTag: Component {}
+
+// MARK: - Apple Music 보관함
+
+/// 보관함 앨범 하나 (등·슬리브·라벨 색은 앨범 그림의 바탕색·글자색에서)
+struct LPAlbum {
+    let album: Album
+    let id: MusicItemID
+    let title: String
+    let artist: String
+    let bg: SIMD3<Float>
+    let fg: SIMD3<Float>
+}
+
+/// Apple Music 보관함 앨범 (최근에 추가한 순). 앱을 켠 동안 한 번 읽어 둠
+@MainActor
+final class LPLibrary {
+    enum State: Equatable { case idle, loading, ready, empty, denied, failed }
+    static let shared = LPLibrary()
+    private(set) var state: State = .idle
+    private(set) var albums: [LPAlbum] = []
+    /// 목록이 바뀐 횟수 (랙이 다시 채움)
+    private(set) var version = 0
+
+    func load() {
+        guard state == .idle || state == .failed else { return }
+        state = .loading
+        Task { await fetch() }
+    }
+
+    private func fetch() async {
+        let st = await MusicAuthorization.request()
+        guard st == .authorized else { state = .denied; return }
+        do {
+            let res = try await MusicLibraryRequest<Album>().response()
+            var all: [Album] = Array(res.items)
+            var batch = res.items
+            // 다음 묶음씩 끝까지 (아주 큰 보관함은 2000장까지)
+            while batch.hasNextBatch, all.count < 2000 {
+                guard let nb = try await batch.nextBatch(limit: 200), !nb.isEmpty else { break }
+                all += Array(nb)
+                batch = nb
+            }
+            all.sort { ($0.libraryAddedDate ?? .distantPast) > ($1.libraryAddedDate ?? .distantPast) }
+            albums = all.map { a in
+                var bg = Self.rgb(a.artwork?.backgroundColor) ?? Self.hashColor(a.title + a.artistName)
+                var fg = Self.rgb(a.artwork?.primaryTextColor) ?? (Self.lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9))
+                if abs(Self.lum(bg) - Self.lum(fg)) < 0.3 { fg = Self.lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9) }
+                bg = simd_clamp(bg, SIMD3<Float>(repeating: 0.03), SIMD3<Float>(repeating: 0.97))
+                return LPAlbum(album: a, id: a.id, title: a.title, artist: a.artistName, bg: bg, fg: fg)
+            }
+            state = albums.isEmpty ? .empty : .ready
+            version += 1
+        } catch {
+            state = .failed
+        }
+    }
+
+    nonisolated static func lum(_ c: SIMD3<Float>) -> Float { c.x * 0.3 + c.y * 0.59 + c.z * 0.11 }
+
+    nonisolated static func rgb(_ c: CGColor?) -> SIMD3<Float>? {
+        guard let c, let s = CGColorSpace(name: CGColorSpace.sRGB),
+              let k = c.converted(to: s, intent: .defaultIntent, options: nil)?.components, k.count >= 3 else { return nil }
+        return SIMD3<Float>(Float(k[0]), Float(k[1]), Float(k[2]))
+    }
+
+    /// 그림 색이 없는 앨범: 이름으로 정한 차분한 색
+    nonisolated static func hashColor(_ s: String) -> SIMD3<Float> {
+        var h: UInt64 = 1469598103934665603
+        for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        let hue = Float(h % 360) / 360, sat = 0.35 + Float((h >> 9) % 30) / 100, v = 0.35 + Float((h >> 17) % 40) / 100
+        let i = Int(hue * 6) % 6, f = hue * 6 - Float(Int(hue * 6))
+        let p = v * (1 - sat), q = v * (1 - f * sat), t = v * (1 - (1 - f) * sat)
+        switch i {
+        case 0: return [v, t, p]
+        case 1: return [q, v, p]
+        case 2: return [p, v, t]
+        case 3: return [p, q, v]
+        case 4: return [t, p, v]
+        default: return [v, p, q]
+        }
+    }
+}
+
+// MARK: - 그물·그림 도우미
+
+/// 법선·uv 가 있는 작은 그물 (면마다 앞면 방향을 법선으로 맞춰 감음)
+struct LPMesh {
+    var pos: [SIMD3<Float>] = []
+    var nrm: [SIMD3<Float>] = []
+    var uv: [SIMD2<Float>] = []
+    var idx: [UInt32] = []
+
+    /// 네 점 면 (둘레 순서). n 쪽이 앞면
+    mutating func face(_ q: [SIMD3<Float>], n: SIMD3<Float>, uv u: [SIMD2<Float>]) {
+        let b = UInt32(pos.count)
+        pos += q; uv += u
+        nrm += [n, n, n, n]
+        if simd_dot(simd_cross(q[1] - q[0], q[2] - q[0]), n) >= 0 {
+            idx += [b, b + 1, b + 2, b, b + 2, b + 3]
+        } else {
+            idx += [b, b + 2, b + 1, b, b + 3, b + 2]
+        }
+    }
+
+    /// 상자의 한 면 (가운데 c, 크기 s, 방향 축 a(0 x, 1 y, 2 z)·부호 sg). uv 는 0~1 또는 m/tile
+    mutating func boxFace(_ c: SIMD3<Float>, _ s: SIMD3<Float>, axis a: Int, sign sg: Float, tile: Float) {
+        let h = s / 2
+        var n = SIMD3<Float>(0, 0, 0); n[a] = sg
+        let u = (a + 1) % 3, v = (a + 2) % 3
+        var du = SIMD3<Float>(0, 0, 0); du[u] = h[u]
+        var dv = SIMD3<Float>(0, 0, 0); dv[v] = h[v]
+        let fc = c + n * h[a]
+        let q = [fc - du - dv, fc + du - dv, fc + du + dv, fc - du + dv]
+        let su = tile > 0 ? s[u] / tile : 1, sv = tile > 0 ? s[v] / tile : 1
+        face(q, n: n, uv: [SIMD2<Float>(0, 0), SIMD2<Float>(su, 0), SIMD2<Float>(su, sv), SIMD2<Float>(0, sv)])
+    }
+
+    /// 납작한 원 (위 또는 아래를 봄), uv = 원 안의 자리 (0~1)
+    mutating func cap(r: Float, y: Float, up: Bool, seg: Int = 64) {
+        let b = UInt32(pos.count)
+        let n = SIMD3<Float>(0, up ? 1 : -1, 0)
+        pos.append([0, y, 0]); nrm.append(n); uv.append([0.5, 0.5])
+        for k in 0...seg {
+            let a = Float(k) / Float(seg) * 2 * .pi
+            pos.append([cos(a) * r, y, sin(a) * r]); nrm.append(n)
+            uv.append([0.5 + cos(a) * 0.5, 0.5 - sin(a) * 0.5])
+        }
+        for k in 0..<UInt32(seg) {
+            if up { idx += [b, b + 2 + k, b + 1 + k] } else { idx += [b, b + 1 + k, b + 2 + k] }
+        }
+    }
+
+    /// 둘레 띠 (원기둥 옆)
+    mutating func rim(r: Float, y0: Float, y1: Float, seg: Int = 64, u: Float = 0.99) {
+        let b = UInt32(pos.count)
+        for k in 0...seg {
+            let a = Float(k) / Float(seg) * 2 * .pi
+            let n = SIMD3<Float>(cos(a), 0, sin(a))
+            pos += [n * r + [0, y0, 0], n * r + [0, y1, 0]]
+            nrm += [n, n]
+            uv += [[u, 0.5], [u, 0.5]]
+        }
+        for k in 0..<UInt32(seg) {
+            let a = b + k * 2
+            idx += [a, a + 1, a + 3, a, a + 3, a + 2]
+        }
+    }
+
+    func desc(_ name: String, part: UInt32) -> MeshDescriptor? {
+        guard !idx.isEmpty else { return nil }
+        var d = MeshDescriptor(name: name)
+        d.positions = MeshBuffers.Positions(pos)
+        d.normals = MeshBuffers.Normals(nrm)
+        d.textureCoordinates = MeshBuffers.TextureCoordinates(uv)
+        d.primitives = .triangles(idx)
+        d.materials = .allFaces(part)
+        return d
+    }
+
+    @MainActor
+    static func mesh(_ parts: [LPMesh], _ name: String) -> MeshResource? {
+        var ds: [MeshDescriptor] = []
+        for (i, p) in parts.enumerated() { if let d = p.desc(name + "\(i)", part: UInt32(i)) { ds.append(d) } }
+        guard ds.count == parts.count else { return nil }
+        return try? MeshResource.generate(from: ds)
+    }
+
+    /// 상자: [윗면, 앞뒤, 옆, 밑면] 네 부분 (그늘을 다르게 — 빛을 받지 않는 재질로도 입체로 보이게)
+    @MainActor
+    static func box(_ s: SIMD3<Float>, at c: SIMD3<Float> = .zero, tile: Float = 0, name: String = "box") -> MeshResource? {
+        var top = LPMesh(), fb = LPMesh(), side = LPMesh(), bot = LPMesh()
+        top.boxFace(c, s, axis: 1, sign: 1, tile: tile)
+        fb.boxFace(c, s, axis: 2, sign: 1, tile: tile); fb.boxFace(c, s, axis: 2, sign: -1, tile: tile)
+        side.boxFace(c, s, axis: 0, sign: 1, tile: tile); side.boxFace(c, s, axis: 0, sign: -1, tile: tile)
+        bot.boxFace(c, s, axis: 1, sign: -1, tile: tile)
+        return mesh([top, fb, side, bot], name)
+    }
+}
+
+/// 런타임에 그리는 그림 (등 글씨·레코드 홈과 라벨·스트로브 점)
+@MainActor
+enum LPArt {
+    static func image(_ w: Int, _ h: Int, opaque: Bool = true, _ draw: (CGContext) -> Void) -> CGImage? {
+        let f = UIGraphicsImageRendererFormat()
+        f.scale = 1
+        f.opaque = opaque
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: f).image { draw($0.cgContext) }.cgImage
+    }
+
+    static func tex(_ cg: CGImage?, look: LookMode) -> TextureResource? {
+        guard var cg else { return nil }
+        if look == .mono, let g = Tex.gray(cg) { cg = g }
+        return try? TextureResource.generate(from: cg, options: .init(semantic: .color))
+    }
+
+    static func ui(_ c: SIMD3<Float>) -> UIColor {
+        UIColor(red: CGFloat(min(1, max(0, c.x))), green: CGFloat(min(1, max(0, c.y))), blue: CGFloat(min(1, max(0, c.z))), alpha: 1)
+    }
+
+    /// 등: 56×860 (가로 = 두께, 세로 = 높이). 글씨는 위에서 아래로 (세운 LP 를 고개를 오른쪽으로 기울여 읽는 방향)
+    static func spine(_ a: LPAlbum, look: LookMode) -> TextureResource? {
+        let W = 56, H = 860
+        let line = look == .line
+        let bg = line ? UIColor.white : ui(a.bg)
+        let fg = line ? UIColor(white: 0.07, alpha: 1) : ui(a.fg)
+        let cg = image(W, H) { c in
+            bg.setFill(); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            // 종이 결: 아주 옅은 세로 줄
+            c.setFillColor(UIColor(white: line ? 0 : 1, alpha: line ? 0.0 : 0.05).cgColor)
+            c.fill(CGRect(x: 0, y: 0, width: 3, height: H))
+            c.setFillColor(UIColor(white: 0, alpha: line ? 1 : 0.22).cgColor)
+            c.fill(CGRect(x: W - (line ? 3 : 2), y: 0, width: line ? 3 : 2, height: H))
+            if line { c.fill(CGRect(x: 0, y: 0, width: 3, height: H)) }
+            c.saveGState()
+            c.translateBy(x: CGFloat(W), y: 0)
+            c.rotate(by: .pi / 2)
+            // 회전한 좌표: x = 위→아래 (0~H), y = 오른쪽→왼쪽 (0~W)
+            let pad: CGFloat = 46
+            let room = CGFloat(H) - pad * 2
+            var size: CGFloat = 25
+            func text(_ s: CGFloat) -> NSAttributedString {
+                let t = NSMutableAttributedString(string: a.title, attributes: [.font: UIFont.systemFont(ofSize: s, weight: .bold), .foregroundColor: fg])
+                t.append(NSAttributedString(string: "   " + a.artist, attributes: [.font: UIFont.systemFont(ofSize: s * 0.86, weight: .regular), .foregroundColor: fg.withAlphaComponent(0.85)]))
+                return t
+            }
+            var t = text(size)
+            while t.size().width > room && size > 15 { size -= 1; t = text(size) }
+            let sz = t.size()
+            let y = (CGFloat(W) - sz.height) / 2
+            t.draw(with: CGRect(x: pad, y: y, width: room, height: sz.height + 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            c.restoreGState()
+        }
+        return tex(cg, look: look)
+    }
+
+    /// 레코드 한 면 (1024², 가운데 = 스핀들). gaps: 곡 사이 띠 자리 (0 = 바깥 첫 홈 ~ 1 = 마지막 홈)
+    static func record(_ a: LPAlbum, gaps: [Float], look: LookMode) -> TextureResource? {
+        let S = 1024
+        let R = Float(S) / 2
+        let line = look == .line
+        let rDisc: Float = 0.151, rIn: Float = 0.146, rOut: Float = 0.062, rLab: Float = 0.0508
+        func px(_ r: Float) -> CGFloat { CGFloat(r / rDisc * R) }
+        var g = SeededRNG(seed: UInt64(truncatingIfNeeded: a.title.hashValue & 0xffff) + 7)
+        let cg = image(S, S, opaque: false) { c in
+            let ctr = CGPoint(x: CGFloat(R), y: CGFloat(R))
+            func circle(_ r: CGFloat) -> CGRect { CGRect(x: ctr.x - r, y: ctr.y - r, width: r * 2, height: r * 2) }
+            c.setFillColor(UIColor(white: line ? 1 : 0.035, alpha: 1).cgColor)
+            c.fillEllipse(in: circle(CGFloat(R)))
+            // 홈: 가는 동심원 (밝기가 조금씩 다름 — 소리가 큰 곳은 홈 폭이 넓어 빛이 달리 비침)
+            var r = px(rIn)
+            var k = 0
+            while r > px(rOut) {
+                let u = Float((px(rIn) - r) / (px(rIn) - px(rOut)))
+                var w: CGFloat = line ? 0 : 0.05 + CGFloat(Float.random(in: 0...0.05, using: &g))
+                if gaps.contains(where: { abs($0 - u) < 0.006 }) { w = line ? 0.0 : 0.012 }     // 곡 사이: 홈 없이 반들반들 (어둡게 비침)
+                if !line || k % 6 == 0 {
+                    c.setStrokeColor(UIColor(white: line ? 0.2 : w, alpha: line ? 0.35 : 1).cgColor)
+                    c.setLineWidth(line ? 0.8 : 1.3)
+                    c.strokeEllipse(in: circle(r))
+                }
+                r -= 1.45
+                k += 1
+            }
+            // 곡 사이 띠 (선 그림: 가는 선)
+            for gp in gaps {
+                let rr = px(rIn - (rIn - rOut) * gp)
+                c.setStrokeColor(UIColor(white: line ? 0.07 : 0.11, alpha: 1).cgColor)
+                c.setLineWidth(line ? 2 : 3.2)
+                c.strokeEllipse(in: circle(rr))
+            }
+            // 가장자리 매끈한 띠, 끝 쪽 매끈한 곳
+            c.setStrokeColor(UIColor(white: line ? 0.07 : 0.07, alpha: 1).cgColor)
+            c.setLineWidth(line ? 3 : 2)
+            c.strokeEllipse(in: circle(CGFloat(R) - 2))
+            // 라벨
+            let lab = line ? UIColor.white : ui(a.bg)
+            let ink = line ? UIColor(white: 0.07, alpha: 1) : ui(a.fg)
+            lab.setFill()
+            c.fillEllipse(in: circle(px(rLab)))
+            c.setStrokeColor(ink.withAlphaComponent(line ? 1 : 0.5).cgColor)
+            c.setLineWidth(line ? 3 : 2)
+            c.strokeEllipse(in: circle(px(rLab) - 10))
+            func centered(_ s: String, _ size: CGFloat, _ weight: UIFont.Weight, y: CGFloat, maxW: CGFloat) {
+                var f = size
+                var t = NSAttributedString(string: s, attributes: [.font: UIFont.systemFont(ofSize: f, weight: weight), .foregroundColor: ink])
+                while t.size().width > maxW && f > 10 { f -= 1; t = NSAttributedString(string: s, attributes: [.font: UIFont.systemFont(ofSize: f, weight: weight), .foregroundColor: ink]) }
+                let sz = t.size()
+                t.draw(with: CGRect(x: ctr.x - min(sz.width, maxW) / 2, y: y, width: maxW, height: sz.height + 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            }
+            let lr = px(rLab)
+            centered(a.title, 26, .bold, y: ctr.y - lr * 0.62, maxW: lr * 1.45)
+            centered(a.artist, 20, .regular, y: ctr.y + lr * 0.30, maxW: lr * 1.3)
+            centered("33⅓ RPM", 13, .medium, y: ctr.y + lr * 0.62, maxW: lr)
+            // 스핀들 구멍
+            c.setFillColor(UIColor(white: 0.02, alpha: 1).cgColor)
+            c.fillEllipse(in: circle(5))
+        }
+        return tex(cg, look: look)
+    }
+
+    /// 플래터 테두리 스트로브 점 (가로로 한 바퀴)
+    static func strobe(look: LookMode) -> TextureResource? {
+        let W = 1024, H = 64
+        let line = look == .line
+        let cg = image(W, H) { c in
+            c.setFillColor(UIColor(white: line ? 1 : 0.62, alpha: 1).cgColor)
+            c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            c.setFillColor(UIColor(white: line ? 0.07 : 0.18, alpha: 1).cgColor)
+            for (row, n) in [(0, 180), (1, 216), (2, 150)] {
+                let y = CGFloat(8 + row * 18)
+                let step = CGFloat(W) / CGFloat(n)
+                for i in 0..<n { c.fill(CGRect(x: CGFloat(i) * step, y: y, width: step * 0.5, height: 9)) }
+            }
+        }
+        return tex(cg, look: look)
+    }
+
+    /// 슬리브 뒷면 (곡 목록 대신 앨범 이름·아티스트)
+    static func back(_ a: LPAlbum, look: LookMode) -> TextureResource? {
+        let S = 512
+        let line = look == .line
+        let bg = line ? UIColor.white : ui(a.bg * 0.92)
+        let fg = line ? UIColor(white: 0.07, alpha: 1) : ui(a.fg)
+        let cg = image(S, S) { c in
+            bg.setFill(); c.fill(CGRect(x: 0, y: 0, width: S, height: S))
+            let t = NSMutableAttributedString(string: a.title + "\n", attributes: [.font: UIFont.systemFont(ofSize: 34, weight: .bold), .foregroundColor: fg])
+            t.append(NSAttributedString(string: a.artist, attributes: [.font: UIFont.systemFont(ofSize: 24), .foregroundColor: fg.withAlphaComponent(0.8)]))
+            t.draw(with: CGRect(x: 40, y: 48, width: S - 80, height: 200), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            c.setStrokeColor(fg.withAlphaComponent(0.35).cgColor)
+            c.setLineWidth(2)
+            for i in 0..<9 { c.move(to: CGPoint(x: 40, y: 260 + i * 24)); c.addLine(to: CGPoint(x: S - 40 - (i % 3) * 60, y: 260 + i * 24)) }
+            c.strokePath()
+        }
+        return tex(cg, look: look)
+    }
+}
+
+// MARK: - 움직임 (자리·방향을 부드럽게 옮김)
+
+/// 엔티티를 여러 자리로 차례로 옮김 (부모 기준). arc: 가운데에서 위로 솟는 높이
+@MainActor
+final class LPMover {
+    struct Step { var to: Transform; var dur: Float; var arc: Float = 0; var done: (() -> Void)? = nil }
+    let e: Entity
+    private var steps: [Step] = []
+    private var from = Transform()
+    private var u: Float = 0
+    init(_ e: Entity) { self.e = e }
+    var busy: Bool { !steps.isEmpty }
+    func go(_ s: [Step]) { steps = s; from = e.transform; u = 0 }
+    func cancel() { steps = [] }
+    func tick(_ dt: Float) {
+        guard let s = steps.first else { return }
+        u = min(1, u + dt / max(0.01, s.dur))
+        let k = u * u * (3 - 2 * u)
+        var tr = Transform()
+        tr.translation = from.translation + (s.to.translation - from.translation) * k + SIMD3<Float>(0, s.arc * sin(.pi * u), 0)
+        tr.rotation = simd_slerp(from.rotation, s.to.rotation, k)
+        tr.scale = from.scale + (s.to.scale - from.scale) * k
+        e.transform = tr
+        if u >= 1 {
+            steps.removeFirst()
+            from = e.transform
+            u = 0
+            s.done?()
+        }
+    }
+}
+
+// MARK: - 음악감상실
+
+/// 음악감상실: 낮고 넓은 가구 윗면(없으면 벽에 붙인 가상 거실장)에 턴테이블·LP 랙(·앰프), 둘레에 톨보이 스피커 한 쌍.
+/// - 랙: Apple Music 보관함 앨범을 최근 추가한 순서로 왼쪽→오른쪽. 등을 잡고 좌우로 끌어 넘기고, 탭하면 그 앨범이 랙에서 솟아올라 표지를 보임
+/// - 떠 있는 앨범을 손으로 쥐고 플레이어 위로 가져가 놓으면(플래터 위 가까이) 판이 슬리브에서 나와 플래터에 얹히고 슬리브는 랙 위 '지금 듣는 판' 받침에 섬
+/// - 재생: 플래터가 33⅓ rpm 으로 돌고, 톤암이 지금 곡 자리의 홈(곡 시작 반지름)으로 가서 천천히 내려앉는 순간 음악이 남. 재생하는 동안 바늘이 시간에 맞춰 안쪽으로
+/// - 정지: 바늘이 들려 제자리로 돌아가고 플래터가 멈춤. 이전·다음 곡: 바늘이 들려 그 곡 홈으로 옮겨 내려앉음. 꺼내기: 모두 처음 상태로
+/// - 조명: 들어오면 조금 어둡게, 재생하면 더 어둡게, 멈추면 다시 재생 전 밝기 (ExploreSession 이 방 바닥·벽·천장·가구에도 같은 밝기를 입힘)
+@MainActor
+final class ListeningRoom {
+    struct Plan {
+        var top: SIMD3<Float>               // 가구 윗면 가운데 (저장 좌표)
+        var front: SIMD3<Float>             // 방 쪽 (수평 단위)
+        var length: Float
+        var depth: Float
+        var virtualH: Float?                // 가상 거실장 높이 (실제 가구 윗면이 없을 때)
+        var speakers: [(SIMD3<Float>, SIMD3<Float>)] = []      // 바닥 가운데 (저장 좌표), 앞이 향할 쪽
+        var ampFloor: (SIMD3<Float>, SIMD3<Float>)?            // 앰프 받침 (윗면이 좁을 때)
+    }
+
+    enum Phase { case idle, popping, presented, held, falling, resting, returning, setting, ready, ejecting }
+
+    let root = Entity()
+    let base = Entity()                      // 가구 윗면 가운데 (x = 긴 쪽, z = 방 쪽, y 위)
+    let roomId: Int
+    let look: LookMode
+    let plan: Plan
+    private var tint: SIMD3<Float>
+    private(set) var srcTint: SIMD3<Float>
+    private let groundAt: (SIMD3<Float>) -> Float
+    private let lib = LPLibrary.shared
+    private var libVersion = -1
+    private(set) var phase: Phase = .idle
+    private var t: Float = 0
+
+    // 조명
+    static let dimIdle: Float = 0.72
+    static let dimPlay: Float = 0.42
+    private(set) var level: Float = 1
+    private var litLevel: Float = -1
+    private var litAt: Float = -1
+
+    // 배치 (base 기준)
+    private var ttAt = SIMD3<Float>(0, 0, 0)
+    private var rackAt = SIMD3<Float>(0, 0, 0)
+    private var rackIn: Float = 0.6          // 랙 안쪽 길이
+    private static let spineT: Float = 0.022
+    private static let sleeveS: Float = 0.315
+    private static let rackH: Float = 0.345, rackD: Float = 0.33, wallT: Float = 0.018
+
+    // 턴테이블 (턴테이블 기준: 가운데 바닥 = 가구 윗면, +z = 앞)
+    private static let spindle = SIMD3<Float>(-0.06, 0, 0)
+    private static let pivot = SIMD2<Float>(0.165, -0.131)        // 스핀들 기준 톤암 축
+    private static let effL: Float = 0.229                          // 유효 길이 (축 → 바늘)
+    private static let recY: Float = 0.120                          // 판 윗면 높이
+    private static let rLead: Float = 0.146, rEnd: Float = 0.062
+    private static let liftUp: Float = 0.05, liftRest: Float = 0.022
+    private static let rpm: Float = 2 * .pi * (100.0 / 3.0) / 60    // 33⅓ rpm (rad/s)
+    private var platter = Entity()
+    private var platterAngle: Float = 0
+    private var spin: Float = 0
+    private var armYaw = Entity()
+    private var armPitch = Entity()
+    private var cueLever = Entity()
+    private var armPhi: Float = .pi / 2
+    private var armLift: Float = 0.022
+    private enum ArmMode { case rest, cue, track, ret, hover }
+    private var armMode: ArmMode = .rest
+    private var armStep = 0
+    private var armR: Float = 0.146
+    private var playOnTouch = false
+    private var ledOn: ModelEntity?
+    private var strobeLight: ModelEntity?
+    private var sheen: Entity?
+
+    // 랙
+    private var rack = Entity()
+    private var pool: [ModelEntity] = []
+    private var poolIdx: [Int] = []
+    private var poolMats: [[Mat]] = []
+    private var spineTex: [MusicItemID: TextureResource] = [:]
+    private var offset: Float = 0
+    private var vel: Float = 0
+    private var dragFrom: (Float, Float)?    // (끌기 시작한 손 자리 x, 그때 offset)
+    private var dragTrail: [(Float, Float)] = []
+    private var dragging = false
+
+    // 고른 앨범
+    private(set) var sel: Int?
+    private(set) var album: LPAlbum?
+    let sleeve = Entity()                    // 꺼낸 슬리브 (base 기준) — 손으로 쥠(이름 lpsleeve)
+    let coverHost = Entity()                 // 표지 (ExploreSession 이 Apple Music 그림 창을 여기에 붙임)
+    private var sleeveBody: ModelEntity?
+    private var sleeveMats: [Mat] = []
+    private lazy var sleeveMove = LPMover(sleeve)
+    private let disc = Entity()
+    private var discModel: ModelEntity?
+    private var discMats: [Mat] = []
+    private lazy var discMove = LPMover(disc)
+    private var onPlatter = false
+    private var fallV = SIMD3<Float>(0, 0, 0)
+    private var fallW = SIMD3<Float>(0, 0, 0)
+    private var heldTrail: [(Float, SIMD3<Float>)] = []
+
+    // 곡
+    private var tracks: [Track] = []
+    private var durs: [Double] = []
+    private var cum: [Double] = []
+    private var total: Double = 0
+    private(set) var trackIdx = 0
+    private var pos: Double = 0              // 지금 곡에서 지난 시간 (초)
+    private var syncAt: Float = 0
+    private var entryAt: Float = 0
+    private var notPlayingFor: Float = 0
+    private var ended = false
+    private var queued = false
+    private var tracksDone = false
+    private var player: ApplicationMusicPlayer { ApplicationMusicPlayer.shared }
+    /// 바늘이 판에 닿아 소리가 나는 중
+    var needleDown: Bool { armMode == .track }
+    /// 재생 버튼 쪽 상태 (재생 중이거나 재생하러 바늘이 가는 중)
+    var playing: Bool { armMode == .track || (armMode == .cue && playOnTouch) }
+    var recordSet: Bool { onPlatter && (phase == .ready) }
+    var sleeveGrabbable: Bool { phase == .presented || phase == .held || phase == .resting || phase == .falling }
+    var trackText: String {
+        guard album != nil else { return "" }
+        if tracks.isEmpty { return album?.title ?? "" }
+        return "\(trackIdx + 1) / \(tracks.count)"
+    }
+    var trackTitle: String { trackIdx < tracks.count ? tracks[trackIdx].title : (album?.title ?? "") }
+    /// 잠깐 알릴 말 (ExploreSession 이 알림판에 띄우고 지움)
+    var note: String?
+
+    // 스피커·앰프 (재생 중 은근한 움직임)
+    private var cones: [(Entity, Float)] = []        // 울림판, 크기
+    private var needles: [Entity] = []
+    private var vuGlow: [ModelEntity] = []
+    private var sig: Float = 0
+    private var vu: Float = 0
+    private var beatPh: Float = 0
+    private var bpm: Float = 104
+    private var crackle: AudioPlaybackController?
+    private var crackleE: Entity?
+
+    // 재질 (밝기에 따라 다시 입힘)
+    enum Mat {
+        case solid(SIMD3<Float>, Float)              // 색, 그늘
+        case tex(String, SIMD3<Float>, Float, Float) // 무늬, 색, 그늘, 크기(m)
+        case metal(SIMD3<Float>, Float)              // 색, 거칠기 (빛을 받음)
+        case glow(SIMD3<Float>)                      // 스스로 빛나는 것 (밝기 영향 적게)
+        case img(TextureResource?, SIMD3<Float>)     // 런타임 그림
+        case clear(SIMD3<Float>, Float)              // 반투명 (아크릴·유리)
+    }
+    private var lit: [(ModelEntity, [Mat])] = []
+
+    init(plan: Plan, look: LookMode, tint: SIMD3<Float>, roomId: Int, ground: @escaping (SIMD3<Float>) -> Float) {
+        self.plan = plan
+        self.look = look
+        self.tint = Worlds.safe(tint, min: 0.55)
+        self.srcTint = tint
+        self.roomId = roomId
+        self.groundAt = ground
+        root.name = "listening"
+        root.addChild(base)
+        base.position = plan.top
+        let up = SIMD3<Float>(0, 1, 0)
+        let fz = simd_normalize(SIMD3<Float>(plan.front.x, 0, plan.front.z))
+        let fx = simd_normalize(simd_cross(up, fz))
+        base.orientation = simd_quatf(simd_float3x3(columns: (fx, up, fz)))
+        level = Self.dimIdle
+        Tex.with(look) {
+            if let h = plan.virtualH { buildConsole(h) }
+            layoutTop()
+            buildTurntable()
+            buildRack()
+            buildSleeve()
+            for (p, f) in plan.speakers { buildSpeaker(at: p, facing: f) }
+            if let a = plan.ampFloor { buildAmp(floor: a) }
+        }
+        relight(force: true)
+        lib.load()
+    }
+
+    // MARK: 놓을 자리 찾기
+
+    /// 지금 방에서 낮고 넓은 평평한 가구 윗면(30~95cm, 길이 95cm·깊이 30cm 넘게)을 찾고, 둘레에 스피커·앰프 자리를 정함.
+    /// 없고 allowVirtual 이면 가장 넓은 벽 앞 빈 바닥에 가상 거실장. 못 찾으면 nil
+    static func plan(L: Layout, room: Int, height: (SIMD2<Float>) -> Float, free: (SIMD2<Float>, Float) -> Bool,
+                     head: SIMD3<Float>, allowVirtual: Bool) -> Plan? {
+        let rects = L.rects(room)
+        guard !rects.isEmpty else { return nil }
+        var lo = rects[0].0, hi = rects[0].1
+        for r in rects { lo = simd_min(lo, r.0); hi = simd_max(hi, r.1) }
+        let cs = Vox.size
+        func cell(_ u: Int, _ v: Int) -> SIMD2<Float> { (SIMD2<Float>(Float(u), Float(v)) + 0.5) * cs }
+        func inRoom(_ p: SIMD2<Float>) -> Bool { let f = L.flat(p); return L.at(x: f.x, z: f.y).room == room }
+        func dir3(_ d: SIMD2<Float>) -> SIMD3<Float> { let w = L.flat(d) - L.flat(SIMD2<Float>(0, 0)); return simd_normalize(SIMD3<Float>(w.x, 0, w.y)) }
+        func at3(_ p: SIMD2<Float>, _ y: Float) -> SIMD3<Float> { let f = L.flat(p); return SIMD3<Float>(f.x, y, f.y) }
+        let u0 = Int((lo.x / cs).rounded(.down)) - 2, u1 = Int((hi.x / cs).rounded(.up)) + 2
+        let v0 = Int((lo.y / cs).rounded(.down)) - 2, v1 = Int((hi.y / cs).rounded(.up)) + 2
+        var seen = Set<SIMD2<Int>>()
+        var best: (Plan, Float)? = nil
+        for u in u0...u1 {
+            for v in v0...v1 {
+                let c0 = SIMD2<Int>(u, v)
+                guard !seen.contains(c0) else { continue }
+                let h0 = height(cell(u, v))
+                guard h0 >= 0.3, h0 <= 0.95, inRoom(cell(u, v)) else { continue }
+                // 같은 높이로 이어진 윗면 칸
+                var region: [SIMD2<Int>] = []
+                var q = [c0]
+                seen.insert(c0)
+                while let c = q.popLast(), region.count < 1500 {
+                    region.append(c)
+                    for d in [SIMD2<Int>(1, 0), SIMD2<Int>(-1, 0), SIMD2<Int>(0, 1), SIMD2<Int>(0, -1)] {
+                        let n = c &+ d
+                        guard !seen.contains(n) else { continue }
+                        let hn = height(cell(n.x, n.y))
+                        guard abs(hn - h0) < 0.06 else { continue }
+                        seen.insert(n)
+                        q.append(n)
+                    }
+                }
+                guard region.count >= 30 else { continue }
+                // 칸 안에서 가장 큰 사각형 (격자 축 그대로 — 가구 칸은 방 격자에 맞춰 놓임)
+                var minU = Int.max, maxU = Int.min, minV = Int.max, maxV = Int.min
+                for c in region { minU = min(minU, c.x); maxU = max(maxU, c.x); minV = min(minV, c.y); maxV = max(maxV, c.y) }
+                let nu = maxU - minU + 1, nv = maxV - minV + 1
+                var grid = [Bool](repeating: false, count: nu * nv)
+                for c in region { grid[(c.y - minV) * nu + (c.x - minU)] = true }
+                var hist = [Int](repeating: 0, count: nu)
+                var rbest: (Int, Int, Int, Int, Float)? = nil        // u0, v0, w, h(칸), 점수
+                for j in 0..<nv {
+                    for i in 0..<nu { hist[i] = grid[j * nu + i] ? hist[i] + 1 : 0 }
+                    for i in 0..<nu {
+                        var hmin = Int.max
+                        for k in i..<nu {
+                            hmin = min(hmin, hist[k])
+                            if hmin == 0 { break }
+                            let w = k - i + 1
+                            let long = max(w, hmin), short = min(w, hmin)
+                            guard long >= 10, short >= 3 else { continue }
+                            let sc = Float(min(long, 20)) + Float(min(short, 5)) * 0.5
+                            if rbest == nil || sc > rbest!.4 { rbest = (i, j - hmin + 1, w, hmin, sc) }
+                        }
+                    }
+                }
+                guard let rb = rbest else { continue }
+                let pa = cell(minU + rb.0, minV + rb.1) - cs / 2
+                let pb = cell(minU + rb.0 + rb.2 - 1, minV + rb.1 + rb.3 - 1) + cs / 2
+                let mid = (pa + pb) / 2
+                let alongU = rb.2 >= rb.3
+                let len = alongU ? pb.x - pa.x : pb.y - pa.y
+                let dep = alongU ? pb.y - pa.y : pb.x - pa.x
+                // 앞: 사람이 설 수 있는 쪽 (양쪽이면 방 가운데 쪽)
+                let nPl: [SIMD2<Float>] = alongU ? [SIMD2<Float>(0, 1), SIMD2<Float>(0, -1)] : [SIMD2<Float>(1, 0), SIMD2<Float>(-1, 0)]
+                let rc = (lo + hi) / 2
+                var fr: SIMD2<Float>? = nil, frS: Float = -1
+                for n in nPl {
+                    let p = mid + n * (dep / 2 + 0.45)
+                    guard inRoom(p), height(p) < 0.05 else { continue }
+                    let f = L.flat(p)
+                    let s = L.at(x: f.x, z: f.y).wall + simd_dot(n, simd_normalize(rc - mid + 1e-4)) * 0.2
+                    if s > frS { frS = s; fr = n }
+                }
+                guard let fn = fr else { continue }
+                var p = Plan(top: at3(mid, L.floorY + h0), front: dir3(fn), length: len, depth: dep)
+                let score = Float(min(len, 2)) + (h0 >= 0.38 && h0 <= 0.8 ? 0.4 : 0) - simd_distance(mid, rc) * 0.05
+                if best == nil || score > best!.1 {
+                    p = finish(p, L: L, room: room, free: free, head: head)
+                    best = (p, score)
+                }
+            }
+        }
+        if let b = best { return b.0 }
+        guard allowVirtual else { return nil }
+        // 가상 거실장: 이 방 벽 앞 빈 바닥 (벽 가운데쯤, 문 여닫는 곳 밖)
+        let conD: Float = 0.44
+        var vb: (Plan, Float)? = nil
+        for s in L.walls where s.room == room {
+            let len = simd_distance(s.a, s.b)
+            for conL: Float in [1.6, 1.3, 1.05] {
+                guard len >= conL + 0.2 else { continue }
+                let d = (s.b - s.a) / len
+                var tt = conL / 2 + 0.1
+                while tt <= len - conL / 2 - 0.1 {
+                    let c = s.a + d * tt + s.n * (conD / 2 + 0.035)
+                    tt += 0.1
+                    var ok = true
+                    var x: Float = -conL / 2
+                    pts: while x <= conL / 2 + 1e-3 {
+                        for z in [-conD / 2, 0, conD / 2] {
+                            let q = c + d * x + s.n * z
+                            if !free(L.flat(q), 0.03) { ok = false; break pts }
+                        }
+                        x += 0.1
+                    }
+                    guard ok else { continue }
+                    let fp = c + s.n * (conD / 2 + 0.6)
+                    guard inRoom(fp), free(L.flat(fp), 0.2) else { continue }
+                    let sc = conL - abs(tt - len / 2) * 0.3
+                    if vb == nil || sc > vb!.1 {
+                        let hv: Float = 0.56
+                        let p = Plan(top: at3(c, L.floorY + hv), front: dir3(s.n), length: conL, depth: conD, virtualH: hv)
+                        vb = (p, sc)
+                    }
+                }
+                if vb != nil { break }
+            }
+        }
+        guard let v = vb else { return nil }
+        return finish(v.0, L: L, room: room, free: free, head: head)
+    }
+
+    /// 스피커 한 쌍·앰프 받침 자리 (가구 양옆 빈 바닥, 내 자리·문 여닫는 곳 밖). 스피커는 듣는 자리(가구 앞 2m 쯤)를 향해 살짝 안쪽으로
+    private static func finish(_ p0: Plan, L: Layout, room: Int, free: (SIMD2<Float>, Float) -> Bool, head: SIMD3<Float>) -> Plan {
+        var p = p0
+        let up = SIMD3<Float>(0, 1, 0)
+        let fz = p.front
+        let fx = simd_normalize(simd_cross(up, fz))
+        let floorY = L.floorY
+        func ok(_ c: SIMD3<Float>, _ hw: Float, _ hd: Float, _ fwd: SIMD3<Float>) -> Bool {
+            let sx = simd_normalize(simd_cross(up, fwd))
+            for (a, b) in [(Float(0), Float(0)), (-1, -1), (1, -1), (-1, 1), (1, 1), (0, 1), (0, -1)] {
+                let q = c + sx * (a * hw) + fwd * (b * hd)
+                if !free(SIMD2<Float>(q.x, q.z), 0.04) { return false }
+            }
+            return simd_distance(SIMD2<Float>(c.x, c.z), SIMD2<Float>(head.x, head.z)) > 0.5
+        }
+        // 윗면이 좁으면 앰프는 바닥 받침에 (왼쪽 끝 옆)
+        let avail = p.length - 0.05 - 0.45 - 0.04
+        var leftUsed: Float = 0
+        if avail < 0.55 + 0.43 + 0.04 && p.virtualH == nil {
+            search: for e: Float in [0, 0.1, 0.2, 0.3] {
+                for z: Float in [0, -0.05, 0.08] {
+                    let c = p.top + fx * (-(p.length / 2 + 0.3 + e)) + fz * (z - p.depth / 2 + 0.24)
+                    let c0 = SIMD3<Float>(c.x, floorY, c.z)
+                    if ok(c0, 0.26, 0.23, fz) { p.ampFloor = (c0, fz); leftUsed = 0.56 + e; break search }
+                }
+            }
+        }
+        let listen = p.top + fz * 2.0
+        for side: Float in [-1, 1] {
+            var placed = false
+            search: for e in stride(from: Float(0), through: 0.7, by: 0.1) {
+                for z: Float in [0, 0.1, -0.08, 0.2] {
+                    let extra = side < 0 ? leftUsed : 0
+                    let c = p.top + fx * (side * (p.length / 2 + 0.2 + extra + e)) + fz * (z - p.depth / 2 + 0.17)
+                    let c0 = SIMD3<Float>(c.x, floorY, c.z)
+                    var f = listen - c0; f.y = 0
+                    f = simd_length(f) > 0.1 ? simd_normalize(f) : fz
+                    // 앞을 너무 틀지 않게 (가구 앞 방향에서 20° 안)
+                    let ang = atan2(simd_dot(simd_cross(fz, f), up), simd_dot(fz, f))
+                    let ca = max(-0.35, min(0.35, ang))
+                    f = simd_quatf(angle: ca, axis: up).act(fz)
+                    if ok(c0, 0.14, 0.18, f) { p.speakers.append((c0, f)); placed = true; break search }
+                }
+            }
+            _ = placed
+        }
+        return p
+    }
+
+    // MARK: 만들기
+
+    private func mat(_ m: Mat) -> RealityKit.Material {
+        let k = level
+        func shade(_ s: Float) -> Int { s > 0.93 ? 0 : (s > 0.7 ? 1 : 2) }
+        switch m {
+        case .solid(let c, let s):
+            if look == .line { return Ink.paper(shade(s)) }
+            return UnlitMaterial(color: Tex.color(c * tint * s * k))
+        case .tex(let n, let c, let s, _):
+            if look == .line { return Ink.paper(shade(s)) }
+            return Tex.unlit(n, tint: c * tint * s * k)
+        case .metal(let c, let r):
+            if look == .line { return Ink.paper(0) }
+            var pm = PhysicallyBasedMaterial()
+            pm.baseColor = .init(tint: Tex.color(c * k))
+            pm.roughness = .init(scale: r)
+            pm.metallic = .init(scale: 1)
+            return pm
+        case .glow(let c):
+            if look == .line { return UnlitMaterial(color: UIColor(white: 0.97, alpha: 1)) }
+            return UnlitMaterial(color: Tex.color(c * (0.55 + 0.45 * k)))
+        case .img(let tx, let c):
+            var u = UnlitMaterial(color: Tex.color(look == .line ? SIMD3<Float>(1, 1, 1) : c * k))
+            if let tx {
+                var p = MaterialParameters.Texture(tx)
+                p.sampler = Tex.clamp
+                u.color = .init(tint: look == .line ? .white : Tex.color(c * k), texture: p)
+            }
+            return u
+        case .clear(let c, let a):
+            var u = UnlitMaterial(color: Tex.color(look == .line ? SIMD3<Float>(1, 1, 1) : c * k * tint, alpha: CGFloat(a)))
+            u.blending = .transparent(opacity: .init(scale: a))
+            u.writesDepth = false
+            return u
+        }
+    }
+
+    @discardableResult
+    private func model(_ mesh: MeshResource?, _ mats: [Mat], at p: SIMD3<Float> = .zero, in par: Entity, hull: Bool = true) -> ModelEntity {
+        let e = ModelEntity()
+        if let mesh { e.model = ModelComponent(mesh: mesh, materials: mats.map(mat)) }
+        e.position = p
+        par.addChild(e)
+        lit.append((e, mats))
+        if look == .line && hull && mesh != nil { outline(e, parts: mats.count) }
+        return e
+    }
+
+    /// 선 그림 외곽선 (Ink.hull 과 같되, 여러 부분 그물이면 부분마다 검은 뒷면 재질)
+    private func outline(_ e: ModelEntity, parts: Int) {
+        guard let mesh = e.model?.mesh else { return }
+        let b = mesh.bounds
+        let ex = simd_max(b.extents, SIMD3<Float>(repeating: 0.002))
+        let sc = simd_max(simd_abs(e.scale), SIMD3<Float>(repeating: 1e-3))
+        let k = SIMD3<Float>(1, 1, 1) + (2 * Ink.w) / (ex * sc)
+        let o = ModelEntity(mesh: mesh, materials: Array(repeating: Ink.hullMat, count: max(1, parts)))
+        o.name = "inkHull"
+        o.scale = k
+        o.position = b.center * (SIMD3<Float>(1, 1, 1) - k)
+        e.addChild(o)
+    }
+
+    /// 상자 (네 면 그늘): 같은 무늬·색으로
+    @discardableResult
+    private func box(_ s: SIMD3<Float>, _ m: (Float) -> Mat, at p: SIMD3<Float>, in par: Entity, tile: Float = 0) -> ModelEntity {
+        model(LPMesh.box(s, tile: tile), [m(1), m(0.86), m(0.74), m(0.5)], at: p, in: par)
+    }
+
+    private func cyl(_ h: Float, _ r: Float, _ m: Mat, at p: SIMD3<Float>, in par: Entity, axis: SIMD3<Float> = [0, 1, 0]) -> ModelEntity {
+        let e = model(MeshResource.generateCylinder(height: h, radius: r), [m], at: p, in: par)
+        if axis != SIMD3<Float>(0, 1, 0) { e.orientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: simd_normalize(axis)) }
+        return e
+    }
+
+    /// 방 시간·날씨 색이 바뀜 (같은 음악감상실에서 시간만 바꿈): 판·랙은 그대로 두고 색만 다시
+    func retint(_ c: SIMD3<Float>) {
+        guard c != srcTint else { return }
+        srcTint = c
+        tint = Worlds.safe(c, min: 0.55)
+        for k in poolMats.indices { poolMats[k] = [] }        // 등도 다시 칠함
+        relight(force: true)
+        layoutSpines()
+    }
+
+    /// 밝기가 바뀌면 재질을 다시 입힘 (15번/초까지)
+    func relight(force: Bool = false) {
+        guard force || (abs(level - litLevel) > 0.008 && t - litAt > 1.0 / 15) else { return }
+        litLevel = level
+        litAt = t
+        Tex.with(look) {
+            for (e, ms) in lit where e.model != nil { e.model?.materials = ms.map(mat) }
+            for (i, e) in pool.enumerated() where i < poolMats.count && e.model != nil { e.model?.materials = poolMats[i].map(mat) }
+            if let b = sleeveBody, !sleeveMats.isEmpty { b.model?.materials = sleeveMats.map(mat) }
+            if let d = discModel, !discMats.isEmpty { d.model?.materials = discMats.map(mat) }
+        }
+    }
+
+    private static let walnut = SIMD3<Float>(0.62, 0.44, 0.3)
+    private static let black = SIMD3<Float>(0.06, 0.06, 0.065)
+
+    /// 가상 거실장 (실제 낮은 가구가 없을 때): 호두나무 몸통, 앞 가운데 열린 칸, 가는 다리
+    private func buildConsole(_ h: Float) {
+        let L = plan.length, D = plan.depth
+        let legH: Float = 0.12
+        let bodyH = h - legH
+        let wood: (Float) -> Mat = { .tex("walnut", Self.walnut * 1.35, $0, 0.8) }
+        let nW = L * 0.42, sW = (L - nW) / 2, slab: Float = 0.03
+        // 양옆 문짝 칸 (속이 찬 몸통) + 가운데 열린 칸 (위·아래 판, 뒤판, 안쪽 어둡게)
+        for sx: Float in [-1, 1] {
+            box([sW, bodyH, D], wood, at: [sx * (nW / 2 + sW / 2), -bodyH / 2, 0], in: base, tile: 0.8)
+            box([0.004, bodyH * 0.86, 0.004], { .solid(SIMD3<Float>(0.08, 0.06, 0.05), $0) }, at: [sx * (nW / 2 + sW / 2), -bodyH / 2, D / 2 + 0.002], in: base)
+            box([0.012, 0.1, 0.012], { .metal(SIMD3<Float>(0.75, 0.6, 0.38), 0.3) }, at: [sx * (nW / 2 + sW / 2 - 0.025), -bodyH * 0.45, D / 2 + 0.008], in: base)
+        }
+        box([nW, slab, D], wood, at: [0, -slab / 2, 0], in: base, tile: 0.8)
+        box([nW, slab, D], wood, at: [0, -bodyH + slab / 2, 0], in: base, tile: 0.8)
+        box([nW, bodyH - slab * 2, 0.015], { .solid(SIMD3<Float>(0.12, 0.09, 0.07), $0 * 0.7) }, at: [0, -bodyH / 2, -D / 2 + 0.0075], in: base)
+        for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
+            let e = cyl(legH, 0.014, .solid(SIMD3<Float>(0.22, 0.16, 0.11), 0.8), at: [sx * (L / 2 - 0.06), -bodyH - legH / 2, sz * (D / 2 - 0.06)], in: base)
+            e.orientation = simd_quatf(angle: sx * 0.08, axis: [0, 0, 1])
+        }
+        // 열린 칸 안 앰프
+        let ampRoot = Entity()
+        ampRoot.position = [0, -bodyH + slab, D / 2 - 0.205]
+        base.addChild(ampRoot)
+        buildAmpBody(in: ampRoot, scale: min(1, (nW - 0.03) / 0.43, (bodyH - slab * 2 - 0.02) / 0.152))
+    }
+
+    /// 윗면 위 자리: 오른쪽 끝 턴테이블, 가운데 랙, 넓으면 왼쪽 끝 앰프
+    private func layoutTop() {
+        let L = plan.length, D = plan.depth
+        let ttW: Float = 0.45, ttD: Float = 0.355
+        let zTT: Float = D >= ttD ? D / 2 - ttD / 2 - 0.015 : 0          // 앞쪽에 붙여 (깊은 윗면이면 뒤가 남음)
+        ttAt = SIMD3<Float>(L / 2 - ttW / 2 - 0.025, 0, zTT)
+        let avail = L - 0.05 - ttW - 0.04
+        let ampTop = plan.virtualH == nil && plan.ampFloor == nil && avail >= 0.55 + 0.43 + 0.04
+        var left = -L / 2 + 0.025
+        if ampTop {
+            let a = Entity()
+            a.position = [left + 0.215, 0, max(-(D / 2 - 0.19), min(D / 2 - 0.2, 0))]
+            base.addChild(a)
+            buildAmpBody(in: a, scale: 1)
+            left += 0.43 + 0.04
+        }
+        let right = ttAt.x - ttW / 2 - 0.04
+        let outer = max(0.4, min(1.1, right - left))
+        rackIn = outer - Self.wallT * 2
+        let zR: Float = D >= Self.rackD ? D / 2 - Self.rackD / 2 - 0.02 : 0
+        rackAt = SIMD3<Float>(right - outer / 2, 0, zR)
+    }
+
+    // MARK: 턴테이블
+    private func buildTurntable() {
+        let tt = Entity()
+        tt.position = ttAt
+        base.addChild(tt)
+        let W: Float = 0.45, D: Float = 0.355
+        // 받침 발 넷, 몸통 (검은 무광), 위판
+        for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
+            _ = cyl(0.012, 0.028, .solid(SIMD3<Float>(0.1, 0.1, 0.1), 0.7), at: [sx * (W / 2 - 0.045), 0.006, sz * (D / 2 - 0.045)], in: tt)
+        }
+        box([W, 0.072, D], { .solid(Self.black, $0) }, at: [0, 0.012 + 0.036, 0], in: tt)
+        box([W - 0.004, 0.003, D - 0.004], { .metal(SIMD3<Float>(0.16, 0.16, 0.17), 0.45 + 0 * $0) }, at: [0, 0.0855, 0], in: tt)
+        let sp = Self.spindle
+        // 플래터 (돌아감): 알루미늄 테두리 + 스트로브 점, 고무 매트, 스핀들
+        let pl = Entity()
+        pl.position = [sp.x, 0.087, sp.z]
+        tt.addChild(pl)
+        platter = pl
+        var rim = LPMesh(), topC = LPMesh()
+        rim.rim(r: 0.15, y0: 0, y1: 0.028, seg: 96)
+        topC.cap(r: 0.15, y: 0.028, up: true, seg: 96)
+        // 테두리 띠의 uv: 둘레 한 바퀴 = 그림 가로
+        rim.uv = rim.uv.indices.map { i in SIMD2<Float>(Float(i / 2) / 96, i % 2 == 0 ? 0 : 1) }
+        let strobe = LPArt.strobe(look: look)
+        model(LPMesh.mesh([rim], "platterRim"), [.img(strobe, SIMD3<Float>(0.85, 0.85, 0.86))], in: pl)
+        model(LPMesh.mesh([topC], "platterTop"), [.metal(SIMD3<Float>(0.6, 0.6, 0.62), 0.35)], in: pl, hull: false)
+        _ = cyl(0.003, 0.146, .solid(SIMD3<Float>(0.07, 0.07, 0.075), 0.9), at: [0, 0.0295, 0], in: pl)
+        _ = cyl(0.02, 0.0036, .metal(SIMD3<Float>(0.85, 0.85, 0.87), 0.15), at: [0, 0.041, 0], in: pl)
+        // 판의 반사 (돌지 않는 넓은 빛줄기 — 판이 돌아도 빛은 그 자리)
+        if look != .line, let g = Tex.get("glow", color: true) {
+            var m = UnlitMaterial(color: UIColor(white: 1, alpha: 1))
+            var tp = MaterialParameters.Texture(g); tp.sampler = Tex.clamp
+            m.color = .init(tint: UIColor(white: 0.5, alpha: 1), texture: tp)
+            m.blending = .transparent(opacity: .init(scale: 0.1))
+            m.writesDepth = false
+            let sh = Entity()
+            sh.position = [sp.x, Self.recY + 0.0007, sp.z]
+            sh.isEnabled = false
+            tt.addChild(sh)
+            for a: Float in [0.6, 0.6 + .pi] {
+                let q = ModelEntity(mesh: .generatePlane(width: 0.2, depth: 0.05), materials: [m])
+                q.position = [cos(a) * 0.1, 0, -sin(a) * 0.1]
+                q.orientation = simd_quatf(angle: a, axis: [0, 1, 0])
+                sh.addChild(q)
+            }
+            Sorting.apply(sh, 27)
+            sheen = sh
+        }
+        // 톤암 받침 (축 둘레 둥근 받침 + 축 기둥)
+        let pv = SIMD3<Float>(sp.x + Self.pivot.x, 0, sp.z + Self.pivot.y)
+        _ = cyl(0.008, 0.036, .metal(SIMD3<Float>(0.55, 0.55, 0.57), 0.3), at: [pv.x, 0.091, pv.z], in: tt)
+        _ = cyl(0.046, 0.016, .metal(SIMD3<Float>(0.72, 0.72, 0.74), 0.25), at: [pv.x, 0.112, pv.z], in: tt)
+        let armY: Float = Self.recY + 0.018                 // 관 가운데 = 판 + 카트리지 높이 (바늘 끝이 판에 닿음)
+        let yawE = Entity()
+        yawE.position = [pv.x, armY, pv.z]
+        tt.addChild(yawE)
+        armYaw = yawE
+        let pitchE = Entity()
+        yawE.addChild(pitchE)
+        armPitch = pitchE
+        _ = cyl(0.016, 0.019, .metal(SIMD3<Float>(0.3, 0.3, 0.32), 0.35), at: [0, 0, 0], in: pitchE, axis: [0, 0, 1])      // 짐벌 고리
+        // 관: 축 뒤 6cm (추) ~ 헤드셸 이음 J. 바늘 = (유효 길이, -1.8cm 아래, 0), 헤드셸은 스핀들 쪽(+z)으로 22° 틀어짐
+        let off: Float = 22 * .pi / 180
+        let hdir = SIMD3<Float>(cos(off), 0, sin(off))
+        let stylus = SIMD3<Float>(Self.effL, 0, 0)
+        let J = stylus - hdir * 0.048
+        var tube = Solid()
+        tube.tube([SIMD3<Float>(-0.035, 0, 0), J * 0.5, J], radius: { _ in 0.0042 }, seg: 12)
+        model(tube.mesh("armTube"), [.metal(SIMD3<Float>(0.86, 0.86, 0.88), 0.18)], in: pitchE, hull: false)
+        _ = cyl(0.036, 0.017, .metal(SIMD3<Float>(0.42, 0.42, 0.44), 0.3), at: [-0.062, 0, 0], in: pitchE, axis: [1, 0, 0])     // 추
+        _ = cyl(0.006, 0.019, .solid(SIMD3<Float>(0.1, 0.1, 0.1), 0.8), at: [-0.078, 0, 0], in: pitchE, axis: [1, 0, 0])
+        // 헤드셸 (납작한 판) + 손잡이 + 카트리지 (검은 몸통·바늘대)
+        let hs = Entity()
+        hs.position = J + hdir * 0.024
+        hs.orientation = simd_quatf(angle: -off, axis: [0, 1, 0])
+        pitchE.addChild(hs)
+        box([0.05, 0.003, 0.018], { .metal(SIMD3<Float>(0.8, 0.8, 0.82) * $0, 0.25) }, at: [0, 0.0, 0], in: hs)
+        box([0.004, 0.003, 0.022], { .metal(SIMD3<Float>(0.8, 0.8, 0.82) * $0, 0.25) }, at: [0.016, 0.004, 0.018], in: hs)
+        box([0.026, 0.015, 0.016], { .solid(SIMD3<Float>(0.1, 0.1, 0.11), $0) }, at: [0.012, -0.009, 0], in: hs)
+        box([0.004, 0.004, 0.003], { .solid(SIMD3<Float>(0.85, 0.2, 0.15), $0) }, at: [0.024, -0.016, 0], in: hs)
+        // 받침대 (톤암을 걸쳐 두는 곳) — 쉴 때 관이 닿는 자리
+        let restAt = SIMD3<Float>(pv.x, 0, pv.z) + SIMD3<Float>(0, 0, 0.16)
+        _ = cyl(armY - 0.006 - 0.087, 0.004, .metal(SIMD3<Float>(0.7, 0.7, 0.72), 0.3), at: [restAt.x, 0.087 + (armY - 0.006 - 0.087) / 2, restAt.z], in: tt)
+        box([0.014, 0.006, 0.01], { .solid(SIMD3<Float>(0.12, 0.12, 0.12), $0) }, at: [restAt.x, armY - 0.006, restAt.z], in: tt)
+        // 큐 레버 (바늘 올림·내림 — 톤암이 움직일 때 함께 젖혀짐)
+        let cl = Entity()
+        cl.position = [pv.x + 0.035, 0.092, pv.z + 0.05]
+        tt.addChild(cl)
+        box([0.006, 0.026, 0.006], { .metal(SIMD3<Float>(0.75, 0.75, 0.77) * $0, 0.3) }, at: [0, 0.013, 0], in: cl)
+        cueLever = cl
+        // 앞 왼쪽: 시작·정지 단추 (켜지면 불빛), 33/45 단추, 오른쪽 앞: 속도 미세 조절
+        box([0.05, 0.01, 0.03], { .metal(SIMD3<Float>(0.7, 0.7, 0.72) * $0, 0.3) }, at: [-W / 2 + 0.045, 0.09, D / 2 - 0.035], in: tt)
+        for x in [Float(-W / 2 + 0.1), -W / 2 + 0.128] {
+            box([0.022, 0.006, 0.016], { .metal(SIMD3<Float>(0.66, 0.66, 0.68) * $0, 0.3) }, at: [x, 0.088, D / 2 - 0.022], in: tt)
+        }
+        ledOn = model(MeshResource.generateSphere(radius: 0.0025), [.glow(SIMD3<Float>(0.2, 0.05, 0.02))], at: [-W / 2 + 0.045, 0.096, D / 2 - 0.018], in: tt, hull: false)
+        box([0.014, 0.004, 0.08], { .solid(SIMD3<Float>(0.03, 0.03, 0.03), $0) }, at: [W / 2 - 0.03, 0.0865, D / 2 - 0.07], in: tt)
+        box([0.016, 0.008, 0.012], { .metal(SIMD3<Float>(0.75, 0.75, 0.77) * $0, 0.3) }, at: [W / 2 - 0.03, 0.09, D / 2 - 0.07], in: tt)
+        // 스트로브 불 (판 테두리를 비추는 작은 빨간 불 — 돌 때만)
+        strobeLight = model(MeshResource.generateSphere(radius: 0.004), [.glow(SIMD3<Float>(0.15, 0.03, 0.02))], at: [sp.x - 0.15, 0.095, sp.z + 0.11], in: tt, hull: false)
+        applyArm()
+    }
+
+    private func applyArm() {
+        armYaw.orientation = simd_quatf(angle: -armPhi, axis: [0, 1, 0])
+        armPitch.orientation = simd_quatf(angle: armLift, axis: [0, 0, 1])
+        cueLever.orientation = simd_quatf(angle: armLift > 0.03 ? -0.5 : 0, axis: [1, 0, 0])
+    }
+
+    /// 바늘이 반지름 r 의 홈에 있을 때 톤암 각 (턴테이블 xz 면에서 (cos, sin) 방향)
+    private static func phiFor(_ r: Float) -> Float {
+        let P = pivot
+        let d = simd_length(P)
+        let psi = atan2(-P.y, -P.x)
+        let c = (d * d + effL * effL - r * r) / (2 * d * effL)
+        return psi - acos(max(-1, min(1, c)))
+    }
+
+    // MARK: 랙
+    private func buildRack() {
+        let rk = Entity()
+        rk.position = rackAt
+        base.addChild(rk)
+        rack = rk
+        let W = rackIn + Self.wallT * 2, H = Self.rackH, D = Self.rackD, T = Self.wallT
+        let wood: (Float) -> Mat = { .tex("walnut", Self.walnut * 1.25, $0, 0.6) }
+        box([W, T, D], wood, at: [0, T / 2, 0], in: rk, tile: 0.6)
+        for sx: Float in [-1, 1] { box([T, H, D], wood, at: [sx * (W / 2 - T / 2), H / 2, 0], in: rk, tile: 0.6) }
+        box([W - T * 2, H, T], wood, at: [0, H / 2, -D / 2 + T / 2], in: rk, tile: 0.6)
+        box([W - T * 2, 0.04, T], wood, at: [0, T + 0.02, D / 2 - T / 2], in: rk, tile: 0.6)       // 앞 턱 (낮게 — 등이 보이게)
+        // '지금 듣는 판' 받침: 뒤판 위 홈 막대
+        box([0.34, 0.012, 0.03], wood, at: [rackIn / 2 - 0.17, H + 0.006, -D / 2 + 0.015], in: rk, tile: 0.6)
+        // 등 (보이는 칸 + 양끝 하나씩)
+        let n = Int(rackIn / Self.spineT) + 2
+        let s = SIMD3<Float>(Self.spineT - 0.0015, Self.sleeveS - 0.003, Self.sleeveS - 0.01)
+        var spineF = LPMesh(), rest = LPMesh()
+        spineF.boxFace(.zero, s, axis: 2, sign: 1, tile: 0)
+        for (a, sg) in [(0, Float(1)), (0, -1), (1, 1), (1, -1), (2, -1)] { rest.boxFace(.zero, s, axis: a, sign: sg, tile: 0) }
+        // 등 면 uv: 그림은 가로 = 두께(x), 세로 = 높이(y)
+        spineF.uv = [SIMD2<Float>(0, 0), SIMD2<Float>(1, 0), SIMD2<Float>(1, 1), SIMD2<Float>(0, 1)]
+        let mesh = LPMesh.mesh([rest, spineF], "lpSpine")
+        let shape = ShapeResource.generateBox(size: s)
+        for k in 0..<n {
+            let e = ModelEntity()
+            if let mesh { e.model = ModelComponent(mesh: mesh, materials: [mat(.solid([0.2, 0.2, 0.2], 0.8)), mat(.solid([0.2, 0.2, 0.2], 1))]) }
+            e.name = "lpspine-\(k)"
+            e.components.set(CollisionComponent(shapes: [shape]))
+            e.components.set(InputTargetComponent())
+            e.components.set(HoverEffectComponent())
+            e.components.set(LPRackTag())
+            e.isEnabled = false
+            rk.addChild(e)
+            pool.append(e)
+            poolIdx.append(-1)
+            poolMats.append([])
+        }
+    }
+
+    /// 랙 기준 칸 i 의 가운데 x (넘김 offset 반영)
+    private func slotX(_ i: Int) -> Float { -rackIn / 2 + (Float(i) + 0.5) * Self.spineT - offset }
+
+    private var maxOffset: Float { max(0, Float(lib.albums.count) * Self.spineT - rackIn) }
+
+    /// 넘김·고른 앨범에 맞춰 등을 칸에 놓음 (양끝은 옆판에 걸린 만큼만 보이게 잘라 냄)
+    private func layoutSpines() {
+        let albums = lib.albums
+        let first = max(0, Int((offset / Self.spineT).rounded(.down)))
+        var made = 0
+        for k in pool.indices {
+            let i = first + k
+            let e = pool[k]
+            guard i < albums.count, i != sel || phase == .idle else {
+                if e.isEnabled { e.isEnabled = false }
+                poolIdx[k] = i < albums.count ? i : -1
+                continue
+            }
+            let cx = slotX(i)
+            let x0 = max(-rackIn / 2, cx - Self.spineT / 2), x1 = min(rackIn / 2, cx + Self.spineT / 2)
+            guard x1 - x0 > 0.0015 else { if e.isEnabled { e.isEnabled = false }; continue }
+            if poolIdx[k] != i || poolMats[k].isEmpty {
+                let a = albums[i]
+                var tx = spineTex[a.id]
+                if tx == nil && made < 3 {
+                    tx = Tex.with(look) { LPArt.spine(a, look: look) }
+                    spineTex[a.id] = tx
+                    made += 1
+                }
+                let ms: [Mat] = [.solid(a.bg * 0.82, 0.8), tx != nil ? .img(tx, SIMD3<Float>(1, 1, 1) * tint) : .solid(a.bg, 1)]
+                if tx != nil || poolIdx[k] != i {
+                    poolMats[k] = ms
+                    e.model?.materials = Tex.with(look) { ms.map(mat) }
+                }
+                if tx != nil { poolIdx[k] = i } else { poolIdx[k] = -2 - i }       // 그림이 아직: 다음 화면에 다시
+            }
+            if !e.isEnabled { e.isEnabled = true }
+            e.position = SIMD3<Float>((x0 + x1) / 2, Self.wallT + Self.sleeveS / 2 + 0.0005, 0)
+            e.scale = SIMD3<Float>((x1 - x0) / Self.spineT, 1, 1)
+        }
+    }
+
+    // MARK: 슬리브·판
+    private func buildSleeve() {
+        sleeve.name = "lpsleeve"
+        sleeve.isEnabled = false
+        base.addChild(sleeve)
+        let S = Self.sleeveS
+        let body = ModelEntity()
+        sleeve.addChild(body)
+        sleeveBody = body
+        sleeve.components.set(CollisionComponent(shapes: [ShapeResource.generateBox(size: [S, S, 0.012])]))
+        sleeve.components.set(InputTargetComponent())
+        coverHost.position = [0, 0, 0.0034]
+        sleeve.addChild(coverHost)
+        disc.isEnabled = false
+        base.addChild(disc)
+        let dm = ModelEntity()
+        disc.addChild(dm)
+        discModel = dm
+    }
+
+    /// 고른 앨범으로 슬리브·판 그림을 입힘
+    private func dress(_ a: LPAlbum) {
+        let S = Self.sleeveS
+        var front = LPMesh(), back = LPMesh(), edge = LPMesh()
+        let s = SIMD3<Float>(S, S, 0.0055)
+        front.boxFace(.zero, s, axis: 2, sign: 1, tile: 0)
+        back.boxFace(.zero, s, axis: 2, sign: -1, tile: 0)
+        back.uv = [SIMD2<Float>(1, 0), SIMD2<Float>(0, 0), SIMD2<Float>(0, 1), SIMD2<Float>(1, 1)]
+        for (ax, sg) in [(0, Float(1)), (0, -1), (1, 1), (1, -1)] { edge.boxFace(.zero, s, axis: ax, sign: sg, tile: 0) }
+        let backTx = Tex.with(look) { LPArt.back(a, look: look) }
+        sleeveMats = [.solid(a.bg, 1), .img(backTx, SIMD3<Float>(1, 1, 1) * tint * 0.9), .solid(a.bg * 0.75, 0.8)]
+        if let m = LPMesh.mesh([front, back, edge], "lpSleeve") {
+            sleeveBody?.model = ModelComponent(mesh: m, materials: Tex.with(look) { sleeveMats.map(mat) })
+            if look == .line, let b = sleeveBody { for c in Array(b.children) where c.name == "inkHull" { c.removeFromParent() }; outline(b, parts: 3) }
+        }
+        // 판: 위·아래 면 (곡 사이 띠까지 그린 그림) + 옆
+        var top = LPMesh(), bot = LPMesh(), side = LPMesh()
+        top.cap(r: 0.151, y: 0.001, up: true, seg: 96)
+        bot.cap(r: 0.151, y: -0.001, up: false, seg: 96)
+        side.rim(r: 0.151, y0: -0.001, y1: 0.001, seg: 96)
+        let gaps: [Float] = total > 0 && cum.count > 2 ? cum[1..<(cum.count - 1)].map { Float($0 / total) } : []
+        let rec = Tex.with(look) { LPArt.record(a, gaps: Array(gaps.prefix(40)), look: look) }
+        discMats = [.img(rec, SIMD3<Float>(1, 1, 1) * tint), .img(rec, SIMD3<Float>(1, 1, 1) * tint * 0.8), .solid(SIMD3<Float>(0.05, 0.05, 0.05), 0.8)]
+        if let m = LPMesh.mesh([top, bot, side], "lpDisc") {
+            discModel?.model = ModelComponent(mesh: m, materials: Tex.with(look) { discMats.map(mat) })
+        }
+    }
+
+    // 자리 (base 기준)
+    private func slotPose(_ i: Int) -> Transform {
+        var tr = Transform()
+        tr.translation = rackAt + SIMD3<Float>(slotX(i), Self.wallT + Self.sleeveS / 2 + 0.001, 0)
+        tr.rotation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
+        return tr
+    }
+
+    private func presentPose(_ headB: SIMD3<Float>) -> Transform {
+        let i = sel ?? 0
+        var p = rackAt + SIMD3<Float>(max(-rackIn / 2 + 0.16, min(rackIn / 2 - 0.16, slotX(i))), 0.62, Self.rackD / 2 + 0.1)
+        p.y += 0.004 * sin(t * 1.3)
+        var to = headB - p
+        to.y *= 0.6
+        let yaw = atan2(to.x, to.z)
+        let pitch = atan2(to.y, max(0.05, simd_length(SIMD2<Float>(to.x, to.z))))
+        var tr = Transform()
+        tr.translation = p
+        tr.rotation = simd_quatf(angle: yaw, axis: [0, 1, 0]) * simd_quatf(angle: -max(-0.5, min(0.5, pitch)), axis: [1, 0, 0])
+        return tr
+    }
+
+    private func ledgePose() -> Transform {
+        var tr = Transform()
+        tr.translation = rackAt + SIMD3<Float>(rackIn / 2 - 0.17, Self.rackH + 0.012 + Self.sleeveS / 2 - 0.004, -Self.rackD / 2 + 0.03)
+        tr.rotation = simd_quatf(angle: -0.1, axis: [1, 0, 0])
+        return tr
+    }
+
+    /// 판이 놓이는 자리 (base 기준, 스핀들 위)
+    private var spindleB: SIMD3<Float> { ttAt + SIMD3<Float>(Self.spindle.x, Self.recY - 0.001, Self.spindle.z) }
+
+    // MARK: 손·탭
+
+    /// 랙 등 탭: 그 앨범을 꺼냄
+    func tapSpine(_ k: Int) {
+        guard k < poolIdx.count else { return }
+        let i = poolIdx[k] >= 0 ? poolIdx[k] : -2 - poolIdx[k]
+        guard i >= 0, i < lib.albums.count, !dragging else { return }
+        if onPlatter || phase == .setting || phase == .ejecting { note = "먼저 재생 막대의 꺼내기를 눌러 주세요"; return }
+        if phase == .popping || phase == .returning { return }
+        if let s = sel, s == i { putBack(); return }
+        if sel != nil { putBack(then: { [weak self] in self?.pop(i) }); return }
+        pop(i)
+    }
+
+    /// 꺼낸 슬리브를 탭: 랙에 다시 꽂음
+    func tapSleeve() {
+        guard phase == .presented || phase == .resting else { return }
+        putBack()
+    }
+
+    private func pop(_ i: Int) {
+        guard i < lib.albums.count else { return }
+        let a = lib.albums[i]
+        sel = i
+        album = a
+        tracks = []; durs = []; cum = []; total = 0; trackIdx = 0; pos = 0; ended = false; queued = false; tracksDone = false
+        dress(a)
+        loadTracks(a)
+        sleeve.transform = slotPose(i)
+        sleeve.isEnabled = true
+        phase = .popping
+        layoutSpines()
+        var up = slotPose(i)
+        up.translation.y += Self.sleeveS + 0.03
+        Sfx.play("lp_sleeve", in: base, at: up.translation, gain: -14)
+        sleeveMove.go([
+            .init(to: up, dur: 0.45),
+            .init(to: presentPose(lastHead), dur: 0.6, done: { [weak self] in self?.phase = .presented }),
+        ])
+    }
+
+    private func putBack(then: (() -> Void)? = nil) {
+        guard let i = sel else { then?(); return }
+        phase = .returning
+        sleeveMove.cancel()
+        var above = slotPose(i)
+        above.translation.y += Self.sleeveS + 0.04
+        Sfx.play("lp_sleeve", in: base, at: above.translation, gain: -16)
+        sleeveMove.go([
+            .init(to: above, dur: 0.55, arc: 0.05),
+            .init(to: slotPose(i), dur: 0.4, done: { [weak self] in
+                guard let self else { return }
+                self.sleeve.isEnabled = false
+                self.sel = nil
+                self.album = nil
+                self.phase = .idle
+                self.layoutSpines()
+                then?()
+            }),
+        ])
+    }
+
+    /// 손에 쥔 슬리브 (base 기준 자리) — 쥐고 있는 동안 매 화면
+    func hold(_ tr: Transform) {
+        guard sleeveGrabbable else { return }
+        if phase != .held { sleeveMove.cancel(); heldTrail = [] }
+        phase = .held
+        sleeve.transform = Transform(scale: SIMD3<Float>(1, 1, 1), rotation: tr.rotation, translation: tr.translation)
+        heldTrail.append((t, tr.translation))
+        while let f = heldTrail.first, t - f.0 > 0.15 { heldTrail.removeFirst() }
+        // 플래터 바로 위(4cm 안)로 내려 놓으면 손을 놓지 않아도 얹힘
+        let d = sleeve.position - spindleB
+        if simd_length(SIMD2<Float>(d.x, d.z)) < 0.11 && d.y < 0.05 && d.y > -0.03 { setOnPlayer() }
+    }
+
+    /// 손을 폄 (vel: base 기준 빠르기)
+    func release(vel: SIMD3<Float>, spin: SIMD3<Float>) {
+        guard phase == .held else { return }
+        let d = sleeve.position - spindleB
+        if simd_length(SIMD2<Float>(d.x, d.z)) < 0.17 && d.y > -0.04 && d.y < 0.3 { setOnPlayer(); return }
+        fallV = simd_length(vel) > 6 ? simd_normalize(vel) * 6 : vel
+        fallW = simd_length(spin) > 12 ? simd_normalize(spin) * 12 : spin
+        phase = .falling
+    }
+
+    /// 쥔 손을 놓게 해야 하는지 (플레이어에 얹혀 손에서 떠남)
+    var heldReleased: Bool { phase != .held }
+
+    /// 판을 플레이어에: 판이 슬리브 열린 쪽으로 나와 눕혀지며 스핀들 위로 → 내려앉음. 슬리브는 랙 위 받침으로
+    private func setOnPlayer() {
+        guard let a = album else { return }
+        phase = .setting
+        sleeveMove.cancel()
+        let st = sleeve.transform
+        var inS = Transform()
+        inS.translation = st.translation
+        inS.rotation = st.rotation * simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        disc.transform = inS
+        disc.isEnabled = true
+        var out = inS
+        out.translation = st.translation + st.rotation.act(SIMD3<Float>(0.3, 0, 0))
+        var over = Transform()
+        over.translation = spindleB + SIMD3<Float>(0, 0.05, 0)
+        var down = over
+        down.translation = spindleB
+        Sfx.play("lp_sleeve", in: base, at: st.translation, gain: -14)
+        discMove.go([
+            .init(to: out, dur: 0.35),
+            .init(to: over, dur: 0.5, arc: 0.03),
+            .init(to: down, dur: 0.35, done: { [weak self] in
+                guard let self else { return }
+                // 플래터에 붙임 (함께 돎)
+                self.disc.removeFromParent()
+                self.platter.addChild(self.disc)
+                self.disc.transform = Transform(scale: SIMD3<Float>(1, 1, 1), rotation: simd_quatf(angle: 0, axis: [0, 1, 0]),
+                                                translation: SIMD3<Float>(0, Self.recY - 0.087 - 0.001, 0))
+                self.onPlatter = true
+                self.sheen?.isEnabled = true
+                Sfx.play("lp_click", in: self.base, at: self.spindleB, gain: -20)
+            }),
+        ])
+        sleeveMove.go([
+            .init(to: st, dur: 0.35),
+            .init(to: ledgePose(), dur: 0.8, arc: 0.06, done: { [weak self] in self?.phase = .ready }),
+        ])
+        _ = a
+        prepareQueue()
+    }
+
+    // MARK: 재생 버튼
+    func play() {
+        guard recordSet, !tracks.isEmpty || album != nil else { return }
+        guard armMode == .rest || armMode == .hover || armMode == .ret else { return }
+        if ended {
+            ended = false
+            trackIdx = 0
+            pos = 0
+            queued = false
+            prepareQueue()
+        }
+        Sfx.play("lp_click", in: base, at: ttAt + SIMD3<Float>(-0.18, 0.1, 0.15), gain: -18)
+        cueTo(radius(), play: true)
+    }
+
+    func stop() {
+        guard recordSet else { return }
+        if armMode == .track || armMode == .cue || armMode == .hover {
+            if armMode == .track { player.pause(); syncPos() }
+            Sfx.play("lp_click", in: base, at: ttAt + SIMD3<Float>(-0.18, 0.1, 0.15), gain: -18)
+            armMode = .ret
+            armStep = 0
+        }
+    }
+
+    func next() {
+        guard recordSet, trackIdx + 1 < max(1, tracks.count) else { return }
+        jump(trackIdx + 1)
+    }
+
+    func prev() {
+        guard recordSet else { return }
+        if pos > 3 || trackIdx == 0 { jump(trackIdx, restart: true) } else { jump(trackIdx - 1) }
+    }
+
+    private func jump(_ i: Int, restart: Bool = false) {
+        let moving = armMode == .track || armMode == .cue || armMode == .hover
+        if armMode == .track { player.pause() }
+        let from = trackIdx
+        trackIdx = i
+        pos = 0
+        ended = false
+        Task { [weak self] in
+            guard let self else { return }
+            if restart || i == from {
+                self.player.playbackTime = 0
+            } else if i == from + 1 {
+                try? await self.player.skipToNextEntry()
+            } else if i == from - 1 {
+                try? await self.player.skipToPreviousEntry()
+                self.player.playbackTime = 0
+            }
+        }
+        if moving { cueTo(radius(), play: true) }
+    }
+
+    func eject() {
+        guard onPlatter, phase == .ready else { return }
+        phase = .ejecting
+        if armMode == .track { player.pause() }
+        if armMode != .rest { armMode = .ret; armStep = 0 }
+        ejectWait = true
+    }
+    private var ejectWait = false
+
+    /// 꺼내기 이어서: 바늘이 제자리에 돌아가고 플래터가 멈추면 판을 들어 슬리브에 넣고, 슬리브는 랙 제자리로
+    private func ejectStep() {
+        guard ejectWait, armMode == .rest, spin < 0.05, let i = sel else { return }
+        ejectWait = false
+        onPlatter = false
+        sheen?.isEnabled = false
+        // 판을 base 로 (지금 보이는 자리 그대로)
+        let W = disc.transformMatrix(relativeTo: base)
+        disc.removeFromParent()
+        base.addChild(disc)
+        disc.transform = Transform(matrix: W)
+        var lift = disc.transform
+        lift.translation.y += 0.06
+        let lp = ledgePose()
+        var inS = Transform()
+        inS.translation = lp.translation
+        inS.rotation = lp.rotation * simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        var outS = inS
+        outS.translation = lp.translation + lp.rotation.act(SIMD3<Float>(0.3, 0, 0))
+        discMove.go([
+            .init(to: lift, dur: 0.35),
+            .init(to: outS, dur: 0.55, arc: 0.04),
+            .init(to: inS, dur: 0.35, done: { [weak self] in
+                guard let self else { return }
+                self.disc.isEnabled = false
+                Sfx.play("lp_sleeve", in: self.base, at: lp.translation, gain: -14)
+                var above = self.slotPose(i)
+                above.translation.y += Self.sleeveS + 0.04
+                self.sleeveMove.go([
+                    .init(to: above, dur: 0.7, arc: 0.06),
+                    .init(to: self.slotPose(i), dur: 0.4, done: { [weak self] in
+                        guard let self else { return }
+                        self.sleeve.isEnabled = false
+                        self.sel = nil
+                        self.album = nil
+                        self.tracks = []
+                        self.phase = .idle
+                        self.queued = false
+                        self.player.stop()
+                        self.layoutSpines()
+                    }),
+                ])
+            }),
+        ])
+    }
+
+    // MARK: 곡
+    private func loadTracks(_ a: LPAlbum) {
+        let id = a.id
+        Task { [weak self] in
+            let full = try? await a.album.with([.tracks])
+            guard let self, self.album?.id == id else { return }
+            let ts = full?.tracks.map { Array($0) } ?? []
+            self.tracks = ts
+            self.durs = ts.map { max(1, $0.duration ?? 210) }
+            var c: [Double] = [0]
+            for d in self.durs { c.append((c.last ?? 0) + d) }
+            self.cum = c
+            self.total = c.last ?? 0
+            self.tracksDone = true
+            if ts.isEmpty { self.note = "이 앨범의 곡을 읽지 못했어요" }
+            // 홈 그림에 곡 사이 띠를 넣어 다시 입힘
+            if self.phase != .idle { self.dress(a) }
+            if self.phase == .setting || self.phase == .ready { self.prepareQueue() }
+        }
+    }
+
+    private func prepareQueue() {
+        guard !queued else { return }
+        if tracks.isEmpty {
+            // 곡 목록을 읽지 못한 앨범: 앨범 통째로 (바늘은 첫 홈 자리에 머묾)
+            guard tracksDone, let a = album else { return }
+            queued = true
+            player.queue = ApplicationMusicPlayer.Queue(for: [a.album])
+        } else {
+            queued = true
+            let ts = tracks
+            let start = min(trackIdx, ts.count - 1)
+            player.queue = ApplicationMusicPlayer.Queue(for: ts, startingAt: ts[start])
+        }
+        Task { [weak self] in
+            do { try await self?.player.prepareToPlay() } catch { self?.note = "Apple Music 에서 이 앨범을 재생할 수 없어요" }
+        }
+    }
+
+    /// 지금 자리(곡·시간)의 홈 반지름
+    private func radius() -> Float {
+        guard total > 0, trackIdx < durs.count else { return Self.rLead }
+        let p = (cum[trackIdx] + min(pos, durs[trackIdx])) / total
+        return Self.rLead - (Self.rLead - Self.rEnd) * Float(max(0, min(1, p)))
+    }
+
+    private func cueTo(_ r: Float, play: Bool) {
+        armR = r
+        playOnTouch = play
+        armMode = .cue
+        armStep = 0
+    }
+
+    private func syncPos() {
+        let pt = player.playbackTime
+        if pt.isFinite, pt >= 0 { pos = pt }
+    }
+
+    /// 바늘이 판에 닿음
+    private func touchdown() {
+        Sfx.play("lp_drop", in: base, at: spindleB + SIMD3<Float>(0.1, 0.02, 0.05), gain: -18)
+        startCrackle()
+        if playOnTouch {
+            if !queued { prepareQueue() }
+            Task { [weak self] in try? await self?.player.play() }
+            notPlayingFor = -2                     // 재생이 시작되기까지 잠깐 기다림
+            bpm = Float.random(in: 84...126)
+        }
+    }
+
+    private func startCrackle() {
+        guard crackle == nil, let u = Bundle.main.url(forResource: "lp_crackle", withExtension: "wav", subdirectory: "sfx"),
+              let r = try? AudioFileResource.load(contentsOf: u, withName: nil, configuration: .init(loadingStrategy: .preload, shouldLoop: true)) else { return }
+        let e = Entity()
+        var sa = SpatialAudioComponent()
+        sa.gain = -32
+        sa.distanceAttenuation = .rolloff(factor: 1.5)
+        e.components.set(sa)
+        e.position = spindleB + SIMD3<Float>(0.05, 0.02, 0)
+        base.addChild(e)
+        let c = e.playAudio(r)
+        c.gain = -40
+        c.fade(to: 0, duration: 0.6)
+        crackle = c
+        crackleE = e
+    }
+
+    private func stopCrackle() {
+        guard let c = crackle else { return }
+        c.fade(to: -50, duration: 0.3)
+        let e = crackleE
+        crackle = nil
+        crackleE = nil
+        Task { try? await Task.sleep(for: .seconds(0.5)); e?.removeFromParent() }
+    }
+
+    // MARK: 매 화면
+    private var lastHead = SIMD3<Float>(0, 1.5, 1)
+
+    /// here: 내가 이 방에 있음, head: 머리 (저장 좌표)
+    func tick(_ dt: Float, here: Bool, head: SIMD3<Float>) {
+        t += dt
+        lastHead = base.convert(position: head, from: root)
+        if libVersion != lib.version { libVersion = lib.version; offset = min(offset, maxOffset); layoutSpines() }
+        // 방 밖으로 나가면 (방음된 방: 문을 나서면 소리가 끊김) 바늘을 들어 멈춤
+        if !here && (armMode == .track || armMode == .cue) { stop() }
+        tickRack(dt)
+        sleeveMove.tick(dt)
+        discMove.tick(dt)
+        switch phase {
+        case .presented:
+            if !sleeveMove.busy {
+                let g = presentPose(lastHead)
+                let k = min(1, dt * 3)
+                sleeve.position += (g.translation - sleeve.position) * k
+                sleeve.orientation = simd_slerp(sleeve.orientation, g.rotation, k)
+            }
+        case .falling:
+            tickFall(dt)
+        default: break
+        }
+        tickArm(dt)
+        tickMusic(dt)
+        ejectStep()
+        // 플래터: 바늘이 판 위에 있거나 가는 중이면 33⅓, 아니면 멈춤 (빨리 붙고 천천히 섬)
+        let motor = onPlatter && armMode != .rest
+        if motor { spin = min(Self.rpm, spin + Self.rpm / 1.1 * dt) } else { spin = max(0, spin - Self.rpm / 1.6 * dt) }
+        platterAngle -= spin * dt                      // 위에서 보아 시계 방향
+        if platterAngle < -2 * .pi { platterAngle += 2 * .pi }
+        platter.orientation = simd_quatf(angle: platterAngle, axis: [0, 1, 0])
+        let on = motor || spin > 0.2
+        if let l = ledOn { l.isEnabled = true; setGlow(l, on ? SIMD3<Float>(1.0, 0.25, 0.1) : SIMD3<Float>(0.2, 0.05, 0.02)) }
+        if let l = strobeLight { setGlow(l, on ? SIMD3<Float>(1.0, 0.18, 0.08) : SIMD3<Float>(0.15, 0.03, 0.02)) }
+        tickSpeakers(dt)
+        // 밝기: 재생 중이면 더 어둡게 (천천히 — 2초 남짓)
+        let want = armMode == .track ? Self.dimPlay : Self.dimIdle
+        level += (want - level) * min(1, dt * 1.4)
+        if abs(level - want) < 0.003 { level = want }
+        relight()
+    }
+
+    private var glowState: [ObjectIdentifier: SIMD3<Float>] = [:]
+    private func setGlow(_ e: ModelEntity, _ c: SIMD3<Float>) {
+        let id = ObjectIdentifier(e)
+        guard glowState[id] != c else { return }
+        glowState[id] = c
+        if let i = lit.firstIndex(where: { $0.0 === e }) { lit[i].1 = [.glow(c)] }
+        e.model?.materials = Tex.with(look) { [mat(.glow(c))] }
+    }
+
+    private func tickRack(_ dt: Float) {
+        guard !dragging else { return }
+        if abs(vel) > 0.001 {
+            offset += vel * dt
+            vel *= exp(-dt * 3.2)
+            if offset < 0 { offset = 0; vel = 0 }
+            if offset > maxOffset { offset = maxOffset; vel = 0 }
+            layoutSpines()
+        } else {
+            // 칸에 맞춰 멈춤
+            let snap = (offset / Self.spineT).rounded() * Self.spineT
+            let target = max(0, min(maxOffset, snap))
+            if abs(target - offset) > 0.0003 {
+                offset += (target - offset) * min(1, dt * 8)
+                layoutSpines()
+            } else if pool.contains(where: { $0.isEnabled }) == false && !lib.albums.isEmpty {
+                layoutSpines()
+            } else if poolIdx.contains(where: { $0 <= -2 }) {
+                layoutSpines()                         // 아직 그림이 없는 등
+            }
+        }
+    }
+
+    /// 랙을 잡고 끎 (랙 기준 x 로 바꾼 손 자리)
+    func drag(scene p: SIMD3<Float>) {
+        let x = rack.convert(position: p, from: nil).x
+        if dragFrom == nil { dragFrom = (x, offset); dragTrail = [] }
+        guard let f = dragFrom else { return }
+        if abs(x - f.0) > 0.008 { dragging = true }
+        guard dragging else { return }
+        offset = max(-0.03, min(maxOffset + 0.03, f.1 - (x - f.0) * 1.6))
+        dragTrail.append((t, offset))
+        while let a = dragTrail.first, t - a.0 > 0.12 { dragTrail.removeFirst() }
+        layoutSpines()
+    }
+
+    func dragEnd() {
+        if dragging, let a = dragTrail.first, let b = dragTrail.last, b.0 - a.0 > 0.02 {
+            vel = max(-3, min(3, (b.1 - a.1) / (b.0 - a.0)))
+        }
+        dragFrom = nil
+        let was = dragging
+        dragging = false
+        if was { dragEndAt = t }
+        offset = max(0, min(maxOffset, offset))
+    }
+    private var dragEndAt: Float = -9
+    /// 방금 끌기를 끝냄 (그 손짓의 탭은 고르기로 치지 않음)
+    var justDragged: Bool { dragging || t - dragEndAt < 0.3 }
+
+    /// 떨어지는 슬리브: 종이라 공기에 크게 늦춰지고, 닿으면 표지가 위로 눕혀짐
+    private func tickFall(_ dt: Float) {
+        fallV.y -= 9.8 * dt
+        fallV *= exp(-dt * 2.4)
+        fallW *= exp(-dt * 3)
+        var p = sleeve.position + fallV * dt
+        let w = simd_length(fallW)
+        if w > 1e-4 { sleeve.orientation = simd_normalize(simd_quatf(angle: w * dt, axis: fallW / w) * sleeve.orientation) }
+        let g = groundB(p)
+        if p.y - 0.004 <= g {
+            p.y = g + 0.004
+            // 눕힌 방향 (지금 가로축은 그대로)
+            var ax = sleeve.orientation.act(SIMD3<Float>(1, 0, 0)); ax.y = 0
+            ax = simd_length(ax) > 0.01 ? simd_normalize(ax) : SIMD3<Float>(1, 0, 0)
+            let z = SIMD3<Float>(0, 1, 0)
+            let y = simd_cross(z, ax)
+            var flat = Transform()
+            flat.translation = p
+            flat.rotation = simd_quatf(simd_float3x3(columns: (ax, y, z)))
+            sleeve.position = p
+            phase = .resting
+            sleeveMove.go([.init(to: flat, dur: 0.25)])
+            let d = p - spindleB
+            if simd_length(SIMD2<Float>(d.x, d.z)) < 0.16 { setOnPlayer() }
+            return
+        }
+        sleeve.position = p
+    }
+
+    /// base 기준 아래 면 높이 (랙·턴테이블 위, 가구 윗면, 바닥)
+    private func groundB(_ p: SIMD3<Float>) -> Float {
+        let r = p - rackAt
+        if abs(r.x) < rackIn / 2 + 0.02, abs(r.z) < Self.rackD / 2 { return Self.rackH }
+        let tq = p - ttAt
+        if abs(tq.x) < 0.225, abs(tq.z) < 0.18 { return onPlatter ? Self.recY + 0.002 : 0.12 }
+        if abs(p.x) < plan.length / 2, abs(p.z) < plan.depth / 2 { return 0 }
+        let s = base.convert(position: p, to: root)
+        return groundAt(s) - plan.top.y
+    }
+
+    // MARK: 톤암
+    private func tickArm(_ dt: Float) {
+        let up = Self.liftUp
+        func liftTo(_ g: Float, down: Bool) -> Bool {
+            let rate: Float = down ? up / 1.3 : up / 0.3          // 내릴 땐 기름 댐퍼처럼 천천히
+            if armLift < g { armLift = min(g, armLift + rate * dt) } else { armLift = max(g, armLift - rate * dt) }
+            return abs(armLift - g) < 1e-4
+        }
+        func swing(_ g: Float) -> Bool {
+            let e = g - armPhi
+            let v = max(-0.75, min(0.75, e * 3.5))
+            armPhi += abs(v * dt) > abs(e) ? e : v * dt
+            return abs(g - armPhi) < 0.0015
+        }
+        switch armMode {
+        case .rest:
+            _ = swing(.pi / 2)
+            _ = liftTo(Self.liftRest, down: true)
+        case .cue:
+            switch armStep {
+            case 0:
+                if liftTo(up, down: false) { armStep = 1; Sfx.play("lp_lift", in: base, at: ttAt + SIMD3<Float>(0.1, 0.13, 0), gain: -24) }
+            case 1:
+                if swing(Self.phiFor(armR)) && spin > Self.rpm * 0.85 { armStep = 2 }
+            default:
+                _ = swing(Self.phiFor(armR))
+                if liftTo(0, down: true) { armMode = .track; touchdown() }
+            }
+        case .track:
+            armLift = 0
+            armPhi = Self.phiFor(radius())
+        case .ret:
+            switch armStep {
+            case 0:
+                stopCrackle()
+                if liftTo(up, down: false) { armStep = 1; Sfx.play("lp_lift", in: base, at: ttAt + SIMD3<Float>(0.1, 0.13, 0), gain: -24) }
+            case 1:
+                if swing(.pi / 2) { armStep = 2 }
+            default:
+                if liftTo(Self.liftRest, down: true) { armMode = .rest }
+            }
+        case .hover:
+            stopCrackle()
+            _ = liftTo(up, down: false)
+            _ = swing(Self.phiFor(radius()))
+        }
+        applyArm()
+    }
+
+    // MARK: 음악 상태 맞추기
+    private func tickMusic(_ dt: Float) {
+        guard onPlatter else { return }
+        let st = player.state.playbackStatus
+        if armMode == .track {
+            if st == .playing {
+                pos += Double(dt)
+                notPlayingFor = 0
+                if t - syncAt > 0.25 { syncAt = t; syncPos() }
+                // 곡이 저절로 넘어감 (지금 곡 찾기)
+                if t - entryAt > 0.5 {
+                    entryAt = t
+                    if let en = player.queue.currentEntry {
+                        var k: Int? = nil
+                        if case .song(let sg)? = en.item { k = tracks.firstIndex { $0.id == sg.id } }
+                        if k == nil { k = tracks.firstIndex { $0.title == en.title } }
+                        if let k, k != trackIdx { trackIdx = k; syncPos() }
+                    }
+                }
+                if trackIdx < durs.count { pos = min(pos, durs[trackIdx]) }
+            } else {
+                notPlayingFor += dt
+                if notPlayingFor > 0.8 {
+                    let lastNearEnd = trackIdx >= max(0, tracks.count - 1) && trackIdx < durs.count && pos > durs[trackIdx] - 3
+                    if lastNearEnd || tracks.isEmpty {
+                        // 앨범 끝: 끝 홈에서 바늘이 저절로 들려 제자리로 (자동 리턴)
+                        ended = true
+                        armMode = .ret
+                        armStep = 0
+                    } else {
+                        // 다른 곳(제어 센터 등)에서 멈춤: 바늘만 들어 그 자리 위에 머묾
+                        armMode = .hover
+                    }
+                    notPlayingFor = 0
+                }
+            }
+        } else if armMode == .hover {
+            if st == .playing { cueTo(radius(), play: false) }      // 다른 곳에서 다시 재생: 바늘을 내림
+        }
+    }
+
+    // MARK: 스피커·앰프
+    /// 톨보이 스피커 (호두나무 몸통·검은 앞판·트위터·미드우퍼 둘·아래 덕트). 받침 스파이크 위
+    private func buildSpeaker(at p: SIMD3<Float>, facing f: SIMD3<Float>) {
+        let sp = Entity()
+        let pb = base.convert(position: p, from: root)
+        sp.position = pb
+        let fb = base.convert(direction: f, from: root)
+        sp.orientation = simd_quatf(angle: atan2(fb.x, fb.z), axis: [0, 1, 0])
+        base.addChild(sp)
+        let W: Float = 0.22, H: Float = 0.96, D: Float = 0.3
+        box([W + 0.06, 0.022, D + 0.06], { .solid(SIMD3<Float>(0.09, 0.09, 0.1), $0) }, at: [0, 0.011 + 0.012, 0], in: sp)
+        for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
+            _ = cyl(0.012, 0.006, .metal(SIMD3<Float>(0.7, 0.7, 0.72), 0.3), at: [sx * (W / 2 + 0.015), 0.006, sz * (D / 2 + 0.015)], in: sp)
+        }
+        let y0: Float = 0.034
+        box([W, H, D], { .tex("walnut", Self.walnut * 1.3, $0, 0.7) }, at: [0, y0 + H / 2, 0], in: sp, tile: 0.7)
+        box([W - 0.012, H - 0.012, 0.008], { .solid(SIMD3<Float>(0.045, 0.045, 0.05), $0) }, at: [0, y0 + H / 2, D / 2 + 0.004], in: sp)
+        let fz = D / 2 + 0.008
+        func driver(_ y: Float, _ r: Float) {
+            let d = Entity()
+            d.position = [0, y0 + y, fz]
+            sp.addChild(d)
+            _ = cyl(0.006, r + 0.012, .metal(SIMD3<Float>(0.3, 0.3, 0.32), 0.4), at: [0, 0, 0.003], in: d, axis: [0, 0, 1])     // 테 (금속 링)
+            _ = cyl(0.004, r + 0.002, .solid(SIMD3<Float>(0.12, 0.12, 0.13), 0.9), at: [0, 0, 0.006], in: d, axis: [0, 0, 1])   // 고무 테
+            let cone = Entity()
+            cone.position = [0, 0, 0.0]
+            d.addChild(cone)
+            var lat = Solid()
+            lat.lathe([SIMD2<Float>(r * 0.3, -0.016), SIMD2<Float>(r * 0.7, -0.008), SIMD2<Float>(r * 0.98, 0.005)], at: .zero, seg: 36)
+            let cm = model(lat.mesh("cone"), [.solid(SIMD3<Float>(0.16, 0.15, 0.14), 0.85)], at: [0, 0, 0.004], in: cone, hull: false)
+            cm.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+            let cap = model(MeshResource.generateSphere(radius: r * 0.3), [.solid(SIMD3<Float>(0.08, 0.08, 0.085), 0.9)], at: [0, 0, -0.004], in: cone, hull: false)
+            cap.scale = [1, 1, 0.4]
+            cones.append((cone, r))
+        }
+        // 트위터: 둥근 돔 + 얕은 혼
+        let tw = Entity()
+        tw.position = [0, y0 + H - 0.12, fz]
+        sp.addChild(tw)
+        _ = cyl(0.006, 0.04, .metal(SIMD3<Float>(0.3, 0.3, 0.32), 0.4), at: [0, 0, 0.003], in: tw, axis: [0, 0, 1])
+        let dome = model(MeshResource.generateSphere(radius: 0.0135), [.metal(SIMD3<Float>(0.62, 0.6, 0.55), 0.3)], at: [0, 0, 0.005], in: tw, hull: false)
+        dome.scale = [1, 1, 0.55]
+        cones.append((tw, 0.0135))
+        driver(H - 0.31, 0.07)
+        driver(H - 0.53, 0.07)
+        // 아래 덕트 (검은 둥근 구멍)
+        _ = cyl(0.006, 0.026, .solid(SIMD3<Float>(0.01, 0.01, 0.01), 0.9), at: [0, y0 + 0.13, fz + 0.002], in: sp, axis: [0, 0, 1])
+    }
+
+    /// 바닥 앰프 받침 (윗면이 좁을 때)
+    private func buildAmp(floor a: (SIMD3<Float>, SIMD3<Float>)) {
+        let st = Entity()
+        st.position = base.convert(position: a.0, from: root)
+        let fb = base.convert(direction: a.1, from: root)
+        st.orientation = simd_quatf(angle: atan2(fb.x, fb.z), axis: [0, 1, 0])
+        base.addChild(st)
+        box([0.5, 0.05, 0.44], { .tex("walnut", Self.walnut * 1.2, $0, 0.6) }, at: [0, 0.055, 0], in: st, tile: 0.6)
+        for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
+            _ = cyl(0.03, 0.018, .metal(SIMD3<Float>(0.6, 0.6, 0.62), 0.3), at: [sx * 0.21, 0.015, sz * 0.18], in: st)
+        }
+        let a2 = Entity()
+        a2.position = [0, 0.08, 0]
+        st.addChild(a2)
+        buildAmpBody(in: a2, scale: 1)
+    }
+
+    /// 프리메인 앰프: 은빛 앞판, 호박색으로 빛나는 VU 미터 둘(바늘이 소리에 맞춰 출렁), 큰 볼륨 손잡이, 작은 손잡이들, 전원 불
+    private func buildAmpBody(in par: Entity, scale s: Float) {
+        par.scale = SIMD3<Float>(repeating: s)
+        let W: Float = 0.43, H: Float = 0.14, D: Float = 0.38
+        box([W, H, D], { .solid(SIMD3<Float>(0.08, 0.08, 0.085), $0) }, at: [0, H / 2 + 0.012, 0], in: par)
+        for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
+            _ = cyl(0.012, 0.022, .solid(SIMD3<Float>(0.1, 0.1, 0.1), 0.7), at: [sx * (W / 2 - 0.05), 0.006, sz * (D / 2 - 0.05)], in: par)
+        }
+        box([W + 0.004, H + 0.002, 0.012], { .metal(SIMD3<Float>(0.78, 0.78, 0.8) * $0, 0.32) }, at: [0, H / 2 + 0.012, D / 2 + 0.006], in: par)
+        let fz = D / 2 + 0.013
+        for sx: Float in [-1, 1] {
+            let mx = sx * 0.1
+            box([0.13, 0.068, 0.004], { .solid(SIMD3<Float>(0.03, 0.03, 0.03), $0) }, at: [mx, 0.012 + H * 0.62, fz], in: par)
+            let g = model(MeshResource.generatePlane(width: 0.118, height: 0.056), [.glow(SIMD3<Float>(1.0, 0.68, 0.3))], at: [mx, 0.012 + H * 0.62, fz + 0.0025], in: par, hull: false)
+            vuGlow.append(g)
+            // 눈금 (가는 검은 선 몇 개)
+            for k in 0..<7 {
+                let a = (Float(k) / 6 - 0.5) * 1.1
+                let tick = model(MeshResource.generateBox(size: [0.0012, 0.008, 0.0005]), [.solid(SIMD3<Float>(0.12, 0.08, 0.04), 1)],
+                                 at: [mx + sin(a) * 0.05, 0.012 + H * 0.62 - 0.03 + cos(a) * 0.05, fz + 0.003], in: par, hull: false)
+                tick.orientation = simd_quatf(angle: -a, axis: [0, 0, 1])
+            }
+            let nd = Entity()
+            nd.position = [mx, 0.012 + H * 0.62 - 0.03, fz + 0.0035]
+            par.addChild(nd)
+            _ = model(MeshResource.generateBox(size: [0.0016, 0.05, 0.0006]), [.solid(SIMD3<Float>(0.08, 0.05, 0.03), 1)], at: [0, 0.025, 0], in: nd, hull: false)
+            nd.orientation = simd_quatf(angle: 0.55, axis: [0, 0, 1])
+            needles.append(nd)
+        }
+        // 큰 볼륨 손잡이 (가운데 아래), 양옆 작은 손잡이, 전원 불
+        _ = cyl(0.022, 0.03, .metal(SIMD3<Float>(0.8, 0.8, 0.82), 0.25), at: [0, 0.012 + H * 0.28, fz + 0.011], in: par, axis: [0, 0, 1])
+        for x: Float in [-0.17, -0.12, 0.12, 0.17] {
+            _ = cyl(0.014, 0.011, .metal(SIMD3<Float>(0.74, 0.74, 0.76), 0.3), at: [x, 0.012 + H * 0.25, fz + 0.007], in: par, axis: [0, 0, 1])
+        }
+        _ = model(MeshResource.generateSphere(radius: 0.003), [.glow(SIMD3<Float>(1, 0.55, 0.2))], at: [-0.19, 0.012 + H * 0.62, fz + 0.002], in: par, hull: false)
+    }
+
+    /// 재생 중: 울림판이 은근히 앞뒤로(박자처럼 낮게 출렁 + 잔떨림), VU 바늘이 출렁. 멈추면 가만히
+    private func tickSpeakers(_ dt: Float) {
+        let on = armMode == .track && player.state.playbackStatus == .playing
+        beatPh += dt * bpm / 60
+        let kick = pow(max(0, sin(beatPh * 2 * .pi)), 6)
+        let target: Float = on ? 0.45 + 0.4 * kick + 0.15 * sin(t * 7.3) * sin(t * 2.1) : 0
+        sig += (target - sig) * min(1, dt * (on ? 18 : 4))
+        for (c, r) in cones {
+            let ex = sig * (r > 0.03 ? 0.0018 : 0.0003) + (on ? 0.00015 * sin(t * 61 + r * 100) : 0)
+            c.position = SIMD3<Float>(0, 0, ex)
+        }
+        // VU: 300ms 쯤의 바늘 관성
+        let vt: Float = on ? 0.35 + 0.45 * sig + 0.1 * sin(t * 3.1) : 0
+        vu += (vt - vu) * min(1, dt * 6)
+        for (i, n) in needles.enumerated() {
+            let wob: Float = on ? 0.05 * sin(t * (4.7 + Float(i))) : 0
+            n.orientation = simd_quatf(angle: 0.55 - (vu + wob) * 1.1, axis: [0, 0, 1])
+        }
+    }
+
+    // MARK: 끝
+    /// 방을 떠나거나 테마가 바뀜: 소리를 멈추고 치움
+    func remove() {
+        if armMode == .track || onPlatter { player.stop() }
+        stopCrackle()
+        root.removeFromParent()
+    }
+}

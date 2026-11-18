@@ -30,6 +30,7 @@ enum Worlds {
         .init(id: "camp", label: "캠핑장"), .init(id: "forest", label: "숲"), .init(id: "valley", label: "계곡"),
         .init(id: "sea", label: "바다"), .init(id: "village", label: "시골"), .init(id: "city", label: "도시"),
         .init(id: "cafe", label: "카페"), .init(id: "gallery", label: "전시관"), .init(id: "home", label: "집"),
+        .init(id: "music", label: "음악감상실"),
     ]
     static let weathers: [AxisItem] = [
         .init(id: "clear", label: "맑음"), .init(id: "cloudy", label: "구름"), .init(id: "wind", label: "바람"),
@@ -59,6 +60,7 @@ enum Worlds {
         case "cafe": return "cup.and.saucer"
         case "gallery": return "photo.artframe"
         case "home": return "house"
+        case "music": return "hifispeaker"
         case "clear": return "sun.max"
         case "cloudy": return "cloud"
         case "wind": return "wind"
@@ -84,7 +86,7 @@ enum Worlds {
     /// 엠비언트의 날씨 소리 층 구분 (실내·도시·자연·물가·텐트)
     static func surface(_ place: String) -> String {
         switch place {
-        case "home", "cafe", "gallery": return "indoor"
+        case "home", "cafe", "gallery", "music": return "indoor"
         case "city": return "urban"
         case "sea": return "water"
         case "camp": return "tent"
@@ -129,6 +131,11 @@ enum Worlds {
             return WorldStyle(floor: "marble", floorTile: 2.0, wall: "plaster", wallTile: 2.0, prop: "marble", propTile: 1.0, propTint: w,
                               open: false, barrier: "", barrierH: 0, ground: "grass", groundTile: 2.2,
                               groundFar: [0.26, 0.32, 0.20], skylight: true)
+        case "music":
+            // 음악감상실: 짙은 양모 카펫, 천을 씌운 흡음 패널 벽, 호두나무 가구 (창·채광창 없는 방음된 방)
+            return WorldStyle(floor: "carpet_music", floorTile: 1.6, wall: "acoustic", wallTile: 1.2, prop: "walnut", propTile: 0.8,
+                              propTint: [0.92, 0.86, 0.8], open: false, barrier: "", barrierH: 0, ground: "carpet_music", groundTile: 1.6,
+                              groundFar: [0.1, 0.1, 0.1], skylight: false)
         default:   // home: 숲속 통나무집
             return WorldStyle(floor: "planks", floorTile: 1.6, wall: "timber", wallTile: 1.8, prop: "oak", propTile: 0.9, propTint: w,
                               open: false, barrier: "", barrierH: 0, ground: "moss", groundTile: 2.0,

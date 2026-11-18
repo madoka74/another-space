@@ -1526,6 +1526,39 @@ def wall_timber():
     save_jpg('timber', rgb)
 
 
+def music_room():
+    """음악감상실: 짙은 양모 카펫(촘촘한 고리 결), 천을 씌운 흡음 패널 벽(1.2m 한 장 = 0.6m 폭 패널 둘, 사이 가는 틈),
+    짙은 나무 살 흡음 천장(7.5cm 간격 살 사이로 검은 펠트)"""
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    # 카펫 (1.6m 한 장): 고리 결 + 얼룩덜룩한 털 방향
+    loops = np.sin(xx * 2 * np.pi / 5.12) * np.sin(yy * 2 * np.pi / 5.12)
+    v = 0.5 * noise(1.0, N, 1101) + 0.25 * noise(2.4, N, 1102) + 0.25 * (loops * 0.5 + 0.5) * (0.6 + 0.4 * noise(0.6, N, 1103))
+    save_jpg('carpet_music', colorize(np.clip(v, 0, 1), [(0, (26, 24, 28)), (0.5, (46, 41, 46)), (1, (72, 64, 68))]))
+    # 흡음 패널 벽 (1.2m 한 장): 천 짜임(가로·세로 실) + 패널 가장자리는 살짝 어둡게, 패널 사이 6px 틈
+    weave = (np.sin(xx * 2 * np.pi / 3.2) * 0.5 + 0.5) * 0.5 + (np.sin(yy * 2 * np.pi / 3.2) * 0.5 + 0.5) * 0.5
+    v = 0.55 * noise(0.7, N, 1111) + 0.25 * weave + 0.2 * noise(2.6, N, 1112)
+    half = N // 2
+    left = xx < half
+    a = colorize(np.clip(v, 0, 1), [(0, (40, 37, 36)), (0.5, (60, 55, 52)), (1, (82, 76, 72))])        # 따뜻한 짙은 회색
+    b = colorize(np.clip(v, 0, 1), [(0, (32, 36, 44)), (0.5, (48, 53, 63)), (1, (68, 74, 86))])        # 짙은 청회색
+    rgb = np.where(left[..., None], a, b)
+    px = xx % half
+    edge = np.minimum(np.minimum(px, half - 1 - px), np.minimum(yy, N - 1 - yy))
+    rgb = shade(rgb, 0.78 + 0.22 * smooth(0, 26, edge))
+    gap = (px < 3) | (px > half - 4) | (yy < 3) | (yy > N - 4)
+    rgb[gap] = [12, 11, 12]
+    save_jpg('acoustic', rgb, q=90)
+    # 천장 나무 살 (1.2m 한 장 = 살 16개)
+    pitch = N // 16
+    slat = (xx % pitch) < pitch * 0.78
+    grain = noise(1.6, N, 1121, aniso=(3.5, 0.12))
+    wood = colorize(0.35 + 0.5 * grain + 0.15 * noise(2.2, N, 1122), [(0, (44, 30, 20)), (0.5, (72, 50, 34)), (1, (104, 74, 50))])
+    tone = rng(1123).random(16)[(xx // pitch).astype(int) % 16]
+    wood = shade(wood, 0.85 + 0.25 * tone)
+    rgb = np.where(slat[..., None], wood, np.array([10, 10, 11]) * (0.8 + 0.4 * noise(0.5, N, 1124))[..., None])
+    save_jpg('acoustic_ceil', rgb, q=90)
+
+
 def prop_rock(name, stops, seed):
     v = 0.5 * noise(2.6, N, seed) + 0.3 * noise(1.4, N, seed + 1) + 0.2 * noise(0.8, N, seed + 2)
     rgb = colorize(v, stops)
@@ -2238,6 +2271,61 @@ def singing_bowl(r):
          + 0.05 * np.sin(2 * np.pi * 1058.5 * t))
     x *= 0.85 + 0.15 * np.sin(2 * np.pi * t / 3.0)
     save_wav('bowl_sing', x, -12, loop=True)
+
+
+def lp_sfx():
+    """음악감상실 턴테이블 소리: 슬리브 꺼냄(종이 스침), 바늘 내려앉음(툭 + 지글), 톤암 들림(작은 딸깍), 단추(딸깍 두 번),
+    판 표면 잡음(되풀이 5.4초 = 33⅓ rpm 세 바퀴 — 바퀴마다 같은 자리에서 작은 '틱')"""
+    r = rng(1201)
+    # 슬리브: 종이가 스치는 소리 (중고역 잡음, 처음 빠르게 차올라 길게 사그라듦)
+    n = int(SR * 0.7)
+    x = r.standard_normal(n)
+    x = _lowpass(x, 5200) - _lowpass(x, 900)
+    t = _t(0.7)
+    env = smooth(0, 0.08, t) * np.exp(-np.maximum(0, t - 0.08) * 5.5) * (0.85 + 0.15 * np.sin(t * 2 * np.pi * 9))
+    save_wav('lp_sleeve', x * env, -12)
+    # 바늘 내려앉음: 낮은 '툭' + 처음 홈의 지글거림 1초
+    n = int(SR * 1.4)
+    t = _t(1.4)
+    thump = np.sin(2 * np.pi * 70 * t) * np.exp(-t * 38) * 0.9
+    buf = thump.copy()
+    for _ in range(46):
+        at = r.uniform(0.02, 1.3)
+        k = r.standard_normal(int(SR * 0.002)) * r.uniform(0.15, 0.6) * np.exp(-at * 1.6)
+        _place(buf, k - _lowpass(k, 1500), at)
+    hiss = r.standard_normal(n)
+    hiss = (_lowpass(hiss, 7000) - _lowpass(hiss, 2500)) * 0.03 * np.exp(-t * 1.2)
+    save_wav('lp_drop', buf + hiss, -14)
+    # 톤암 들림: 작은 금속 딸깍 + 바늘이 홈을 떠나는 '틱'
+    buf = np.zeros(int(SR * 0.25))
+    k = r.standard_normal(int(SR * 0.004))
+    _place(buf, (k - _lowpass(k, 2500)) * np.linspace(1, 0, len(k)), 0.01)
+    k = r.standard_normal(int(SR * 0.003))
+    _place(buf, (k - _lowpass(k, 3500)) * 0.5, 0.06)
+    save_wav('lp_lift', buf, -18)
+    # 단추: 누를 때·뗄 때 딸깍
+    buf = np.zeros(int(SR * 0.2))
+    for at, a in [(0.01, 1.0), (0.085, 0.6)]:
+        k = r.standard_normal(int(SR * 0.006))
+        c = (_lowpass(k, 4000) - _lowpass(k, 600)) * np.exp(-np.arange(len(k)) / (SR * 0.0015)) * a
+        _place(buf, c, at)
+    save_wav('lp_click', buf, -16)
+    # 판 표면 잡음 (되풀이)
+    dur = 5.4
+    n = int(SR * dur)
+    t = _t(dur)
+    buf = np.zeros(n)
+    for _ in range(int(dur * 7)):
+        at = r.uniform(0, dur - 0.01)
+        k = r.standard_normal(int(SR * r.uniform(0.0006, 0.002))) * r.uniform(0.1, 0.5)
+        _place(buf, k - _lowpass(k, 2000), at)
+    for rev in range(3):
+        k = r.standard_normal(int(SR * 0.0015)) * 0.7
+        _place(buf, k - _lowpass(k, 1200), 0.4 + rev * 1.8)
+    h = r.standard_normal(n)
+    h = (_lowpass(h, 9000) - _lowpass(h, 3000)) * 0.02
+    rumble = _lowpass(r.standard_normal(n), 40) * 0.15
+    save_wav('lp_crackle', buf + h + rumble, -20, loop=True)
 
 
 def scan_grid():
@@ -2961,7 +3049,7 @@ def main():
             floor_grass(), floor_moss(), floor_pebble(), floor_sand(), floor_roof(), floor_dirt(),
             floor_planks('planks', [(0, (96, 62, 36)), (0.5, (142, 98, 58)), (1, (184, 136, 88))]),
             floor_planks('planks_dark', [(0, (52, 32, 22)), (0.5, (86, 56, 36)), (1, (126, 86, 56))], rows=16, seed=365),
-            floor_marble(), wall_plaster(), wall_brick(), wall_timber(),
+            floor_marble(), wall_plaster(), wall_brick(), wall_timber(), music_room(),
             prop_rock('rock', [(0, (66, 64, 60)), (0.5, (116, 110, 102)), (1, (166, 160, 150))], 411),
             prop_rock('mossrock', [(0, (40, 56, 34)), (0.5, (88, 104, 70)), (1, (140, 150, 116))], 413),
             prop_rock('basalt', [(0, (28, 30, 34)), (0.5, (58, 60, 64)), (1, (98, 100, 102))], 415),
@@ -2982,7 +3070,7 @@ def main():
             jelly_art(), fish_art(), neon_art(), speaker_art(), roof_tile(),
             townhouse(), townhouse(night=True), shopfront(), shopfront(night=True),
             photo_textures()),
-        'sfx': lambda: sfx(),
+        'sfx': lambda: (sfx(), lp_sfx()),
         'cat': lambda: _cat(),
         'realsfx': lambda: real_sfx(),      # 직접 만든 소리를 실제 녹음으로 바꿈 (sfx 다음에)
         'jazz': lambda: _jazz(),

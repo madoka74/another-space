@@ -332,6 +332,7 @@ final class VoxelWorld {
     private var dirty: Set<Int64> = []
     private var ents: [Int64: ModelEntity] = [:]
     private var lineEnts: [Int64: ModelEntity] = [:]
+    private var entMats: [Int64: [Int]] = [:]          // 조각 → 재질 번호들 (방 × 4 + 그늘) — 방 밝기가 바뀌면 그 방 재질만 다시 입힘
     private var colRoom: [Int64: Int] = [:]
     /// 손으로 고친 칸 → 높이(10cm 단위, 0 = 비움). 알아낸 기둥보다 먼저 (shownH 한 곳에서 따름)
     private var editH: [Int64: UInt8] = [:]
@@ -773,6 +774,15 @@ final class VoxelWorld {
         return out
     }
 
+    /// 방 r 의 가구 재질만 다시 입힘 (음악감상실 조명이 어두워지거나 밝아질 때)
+    func remat(room r: Int) {
+        for (c, mks) in entMats where mks.contains(where: { $0 / 4 == r }) {
+            guard let e = ents[c], var m = e.model, m.materials.count == mks.count else { continue }
+            m.materials = mks.map { material($0 / 4, $0 % 4) }
+            e.model = m
+        }
+    }
+
     /// 그 10cm 칸(평면 좌표)에 보이는 가구 높이 (m, 없으면 0)
     func heightAt(_ p: SIMD2<Float>) -> Float {
         let u = Int((p.x / Vox.size).rounded(.down)), v = Int((p.y / Vox.size).rounded(.down))
@@ -947,6 +957,7 @@ final class VoxelWorld {
         }
         var descs: [MeshDescriptor] = []
         var ms: [RealityKit.Material] = []
+        var mks: [Int] = []
         for (mk, geo) in geos where !geo.isEmpty {
             var md = MeshDescriptor(name: "c\(mk)")
             md.positions = MeshBuffers.Positions(geo.pos)
@@ -955,10 +966,13 @@ final class VoxelWorld {
             md.materials = .allFaces(UInt32(ms.count))
             descs.append(md)
             ms.append(material(mk / 4, mk % 4))
+            mks.append(mk)
         }
         if descs.isEmpty {
             ents.removeValue(forKey: c)?.removeFromParent()
+            entMats[c] = nil
         } else {
+            entMats[c] = mks
             let e: ModelEntity
             if let old = ents[c] { e = old } else { e = ModelEntity(); root.addChild(e); ents[c] = e }
             if let mesh = try? MeshResource.generate(from: descs) { e.model = ModelComponent(mesh: mesh, materials: ms) }

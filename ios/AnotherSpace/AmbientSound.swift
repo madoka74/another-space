@@ -266,6 +266,8 @@ final class AmbientPlayer {
         current = r?.id
         guard let r else { return }
         gen += 1
+        // 음악감상실: 방음된 방이라 바깥 소리·날씨 소리가 들지 않음 (턴테이블·음악 소리만)
+        if r.place == "music" { status = nil; pools[r.id] = []; return }
         let myGen = gen
         Task {
             guard await AmbientLibrary.shared.load() else {

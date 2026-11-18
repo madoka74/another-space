@@ -91,8 +91,9 @@ struct ThemePicker: View {
                         } label: {
                             VStack(spacing: 4) {
                                 PlaceIcon(id: it.id, symbol: LookMode(rawValue: it.id)?.icon, size: 26)
-                                Text(it.label).font(.caption)
+                                Text(it.label).font(.caption).lineLimit(1).minimumScaleFactor(0.7)      // '음악감상실'처럼 긴 이름도 한 줄에
                             }
+                            .padding(.horizontal, 2)
                             .frame(width: compact ? 60 : 64, height: compact ? 54 : 60)
                             .background(on ? Color.accentColor.opacity(0.45) : Color.white.opacity(0.08),
                                         in: RoundedRectangle(cornerRadius: 14))

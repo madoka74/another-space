@@ -81,6 +81,8 @@ struct Decor {
             d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0)]
             d.trees = [Trees(tex: "tree_broad", count: 6, h: 7...11, d: 4...14)]
             d.paintings = true
+        case "music":
+            break                    // 방음된 닫힌 방: 바깥 풍경 없음
         default:   // home
             d.bands = [Band(tex: "mid_ridge", radius: 140, height: 32, base: -3, aspect: 4, layer: 1),
                        Band(tex: "near_pines", radius: 26, relative: true, height: 20, base: -1, aspect: 2, layer: 2)]
@@ -208,7 +210,8 @@ final class RoomWorld {
         look = r.lookMode
         style = Worlds.style(r.place, time: r.time)
         angle = d.rec.angle
-        tint = Worlds.timeTint(r.time, indoor: Worlds.indoor(r.place)) * Worlds.weatherDim(r.weather)
+        // 음악감상실은 창 없는 방음된 방: 날씨에 따라 어두워지지 않음
+        tint = Worlds.timeTint(r.time, indoor: Worlds.indoor(r.place)) * (r.place == "music" ? 1 : Worlds.weatherDim(r.weather))
         shades = Worlds.contrast(r.time, weather: r.weather)
         if host == nil { world.components.set(WorldComponent()) }
         Tex.with(look) { build(d, layout) }
@@ -239,7 +242,7 @@ final class RoomWorld {
     func propMaterial(_ shade: Int) -> RealityKit.Material {
         if lineMode { return Ink.paper(shade) }
         let k = shades[min(2, max(0, shade))]
-        return Tex.with(look) { Tex.unlit(style.prop, tint: Worlds.safe(style.propTint * tint * k * 1.15, min: 0.4)) }
+        return Tex.with(look) { Tex.unlit(style.prop, tint: lit(Worlds.safe(style.propTint * tint * k * 1.15, min: 0.4))) }
     }
 
     /// 이 방을 그리는 데 필요한 그림 (미리 읽어 두기용)
@@ -263,6 +266,7 @@ final class RoomWorld {
         if r.place == "cafe" { l += [("menu_board", "tex"), ("cafe_poster_0", "tex"), ("cafe_poster_1", "tex"), ("cafe_poster_2", "tex"), ("cafe_poster_3", "tex"),
                                      ("speaker_metal", "tex"), ("speaker_grille", "tex"), ("concrete", "tex"), ("plaster", "tex"), ("canvas", "tex"),
                                      (night ? "townhouse_night" : "townhouse", "tex"), (night ? "shopfront_night" : "shopfront", "tex")] }
+        if r.place == "music" { l += [("acoustic_ceil", "tex"), ("walnut", "tex"), ("glow", "tex")] }
         if r.place == "village" { l += [("house_stucco", "tex"), ("house_plaster", "tex"), ("house_stone", "tex"), ("house_wood", "tex"), ("brick", "tex"), ("roof_tile", "tex")] }
         if r.place == "sea" { l += [("jelly_bell", "tex"), ("jelly_tent", "tex"), ("jelly_arm", "tex"), ("glow", "tex"), ("spark_dot", "tex")] }
         if r.place == "city" { for i in 0..<16 { l += [(String(format: "neon_%02da", i), "tex"), (String(format: "neon_%02db", i), "tex")] } }
@@ -359,7 +363,9 @@ final class RoomWorld {
         }
         func shut(_ s: WallSeg) -> Bool { sameNear.contains(s.nearRoom) || (s.behind != 0 && sameNear.contains(s.behind)) }
         // 전시관은 창이 없는 공간 (실제 방의 창 자리도 벽으로 — 그림을 거는 흰 벽, 빛은 천장 채광창으로)
-        let noWindows = room.place == "gallery"
+        // 음악감상실은 방음된 닫힌 방 (창·채광창 없이 흡음 벽·천장)
+        let musicRoom = room.place == "music"
+        let noWindows = room.place == "gallery" || musicRoom
         for i in mySegs.indices where mySegs[i].window && (shut(mySegs[i]) || noWindows) { mySegs[i].window = false }
         let segs = Self.withWindows(mySegs, place: room.place, doors: L.doors, roomId: room.id, nearSame: sameNear)
         // 계곡: 바깥 강 물길과 방 안 개울을 먼저 정함 (개울이 드나드는 벽 자리는 울타리를 비워야 해서 벽보다 먼저)
@@ -385,21 +391,23 @@ final class RoomWorld {
             local.addChild(e)
             tinted.append((e, style.floor, Worlds.safe(tint, min: 0.4), true))
         }
-        // 천장 = 하늘 세계로 열린 창 (천장보다 2cm 아래)
-        if let m = Self.flatMesh(rects, L, y: ceilY - 0.02, tile: 1) {
+        // 천장 = 하늘 세계로 열린 창 (천장보다 2cm 아래). 음악감상실은 막힌 흡음 천장 + 매입 조명
+        if musicRoom {
+            addMusicCeiling(rects, L, floorY: floorY, y: ceilY - 0.02)
+        } else if let m = Self.flatMesh(rects, L, y: ceilY - 0.02, tile: 1) {
             portalEntity(m, clipAt: SIMD3<Float>(roomCenter.x, ceilY - 0.02, roomCenter.z), normal: SIMD3<Float>(0, -1, 0))
         }
         if style.open {
             openWalls(segs, L, floorY: floorY, ceilY: ceilY)
         } else {
             solidWalls(segs, L, floorY: floorY, ceilY: ceilY)
-            if room.place == "cafe" { addCafeCeiling(rects, L, y: ceilY - 0.03) } else { addSkylightFrame(rects, L, y: ceilY - 0.06) }
+            if room.place == "cafe" { addCafeCeiling(rects, L, y: ceilY - 0.03) } else if !musicRoom { addSkylightFrame(rects, L, y: ceilY - 0.06) }
         }
         addDoors(L, floorY: floorY, ceilY: ceilY)
         flushDoorPortal()                            // 처음부터 문 판(벽)을 벽 포털에 넣어 둠
 
         let dc = Decor.of(room.place)
-        if !shared {
+        if !shared && !musicRoom {
             addSky()
             addGround(dc, R: R, floorY: floorY)
             addBands(dc, R: R, floorY: floorY)
@@ -413,8 +421,8 @@ final class RoomWorld {
             local.addChild(paintRoot)
         }
         if dc.stringLights { addStringLights(segs, L, ceilY: ceilY) }
-        if !shared { addClouds(ceilY: ceilY) }       // 선 그림이면 구름 윤곽선 그림(cloud_n_ln)으로
-        addWeather(rects, L, rec: rec, floorY: floorY, ceilY: ceilY, sky: !shared)
+        if !shared && !musicRoom { addClouds(ceilY: ceilY) }       // 선 그림이면 구름 윤곽선 그림(cloud_n_ln)으로
+        if !musicRoom { addWeather(rects, L, rec: rec, floorY: floorY, ceilY: ceilY, sky: !shared) }      // 방음된 방엔 날씨가 들지 않음
         // 방 모서리 선은 벽이 보이는 실내 장소만: 바깥 장소(숲·계곡 등)는 컬러에선 벽 자리가 모두 그 세계로 트여 보이는데,
         // 선 그림에선 바닥·천장 줄과 벽 모서리 세로선이 그대로 그려져 컬러에 없는 벽이 있는 것처럼 보였음
         if lineMode && !outdoor { addOutlines(segs, L, floorY: floorY, ceilY: ceilY) }
@@ -424,7 +432,7 @@ final class RoomWorld {
         world.addChild(sc.far)
         local.addChild(sc.near)
         scenery = sc
-        if !shared { addBlanky(L, rec: rec, floorY: floorY) }        // 블랭키씨 (하늘 세계 쪽 — 대표 방만)
+        if !shared && !musicRoom { addBlanky(L, rec: rec, floorY: floorY) }        // 블랭키씨 (하늘 세계 쪽 — 대표 방만)
         setActive(sky: false, room: false)
     }
 
@@ -1523,6 +1531,83 @@ final class RoomWorld {
         } else {
             cone.scale = SIMD3<Float>(1, 0.35, 1)
         }
+    }
+
+    // MARK: 음악감상실
+    /// 방 조명 밝기 (1 = 시간·날씨 그대로). 음악감상실에서 재생 전엔 조금, 재생 중엔 더 어둡게 (ExploreSession 이 ListeningRoom 에서 받아 입힘)
+    private(set) var light: Float = 1
+    /// 매입 조명: 빛나는 원판(재질 색), 바닥 빛 웅덩이(재질·투명도)
+    private var lamps: [(ModelEntity, SIMD3<Float>)] = []
+    private var pools: [(ModelEntity, UnlitMaterial, Float, MaterialParameters.Texture)] = []
+
+    /// 밝기를 곱한 색 (어두워도 바닥·벽·가구를 알아볼 만큼은 — 걸어 다니는 실제 공간이므로)
+    private func lit(_ c: SIMD3<Float>) -> SIMD3<Float> {
+        guard light < 0.999 else { return c }
+        let v = c * light
+        let m = max(v.x, max(v.y, v.z))
+        let floor: Float = 0.13
+        return m >= floor ? v : v * (floor / max(m, 0.01))
+    }
+
+    /// 밝기를 바꿈 (바뀌었으면 true — 가구 블록도 다시 칠해야 함)
+    @discardableResult
+    func setLight(_ k: Float) -> Bool {
+        guard abs(k - light) > 0.004 || (k == 1 && light != 1) else { return false }
+        light = k
+        Tex.with(look) {
+            for (e, tex, base, _) in tinted { e.model?.materials = [Tex.unlit(tex, tint: lit(base))] }
+            for (e, c) in lamps { e.model?.materials = [ink(c * (0.45 + 0.55 * k))] }
+            for (e, m0, op, mp) in pools {
+                var m = m0
+                m.blending = .transparent(opacity: .init(scale: op * (0.35 + 0.65 * k), texture: mp))
+                e.model?.materials = [m]
+            }
+        }
+        return true
+    }
+
+    /// 음악감상실 천장: 짙은 나무 살 흡음 천장 (막힘 — 하늘 창 없음) + 1.2m 격자의 작은 매입 조명, 그 아래 바닥에 은은한 빛 웅덩이
+    private func addMusicCeiling(_ rects: [PRect], _ L: Layout, floorY: Float, y: Float) {
+        let tk = Worlds.safe(tint * shades[2] * 0.95, min: 0.3)
+        if let m = Self.flatMesh(rects, L, y: y, tile: 1.2) {
+            let e = ModelEntity(mesh: m, materials: [Tex.unlit("acoustic_ceil", tint: tk)])
+            local.addChild(e)
+            tinted.append((e, "acoustic_ceil", tk, false))
+        }
+        let warm = SIMD3<Float>(1.0, 0.84, 0.62)
+        var trims = Geo()
+        let poolTex = Tex.get("glow", color: look == .color), poolMask = Tex.get("glow_a", raw: true)
+        for r in rects where r.1.x - r.0.x > 0.9 && r.1.y - r.0.y > 0.9 {
+            let nx = max(1, Int(((r.1.x - r.0.x) / 1.2).rounded())), nz = max(1, Int(((r.1.y - r.0.y) / 1.2).rounded()))
+            for i in 0..<nx {
+                for j in 0..<nz {
+                    let p = SIMD2<Float>(r.0.x + (r.1.x - r.0.x) * (Float(i) + 0.5) / Float(nx), r.0.y + (r.1.y - r.0.y) * (Float(j) + 0.5) / Float(nz))
+                    let w = L.flat(p)
+                    guard L.at(x: w.x, z: w.y).wall > 0.35 else { continue }
+                    trims.disc(center: SIMD3<Float>(w.x, y - 0.002, w.y), radius: 0.06, tile: 1, segments: 24)
+                    let lamp = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.04), materials: [ink(warm)])
+                    lamp.position = SIMD3<Float>(w.x, y - 0.004, w.y)
+                    local.addChild(lamp)
+                    lamps.append((lamp, warm))
+                    // 바닥 빛 웅덩이 (바닥 무늬 위 1cm — 가구가 있으면 가구에 가려짐)
+                    if look != .line, let tx = poolTex, let mk = poolMask {
+                        var m = UnlitMaterial(color: Tex.color(warm))
+                        var tp = MaterialParameters.Texture(tx); tp.sampler = Tex.clamp
+                        m.color = .init(tint: Tex.color(warm), texture: tp)
+                        var mp = MaterialParameters.Texture(mk); mp.sampler = Tex.clamp
+                        let op: Float = 0.22
+                        m.blending = .transparent(opacity: .init(scale: op, texture: mp))
+                        m.writesDepth = false
+                        let pe = ModelEntity(mesh: .generatePlane(width: 1.5, depth: 1.5), materials: [m])
+                        pe.position = SIMD3<Float>(w.x, floorY + 0.012, w.y)
+                        layer(pe, 26)
+                        local.addChild(pe)
+                        pools.append((pe, m, op, mp))
+                    }
+                }
+            }
+        }
+        if let e = trims.entity("lampTrims", ink(SIMD3<Float>(0.1, 0.1, 0.1))) { local.addChild(e) }
     }
 
     // MARK: 하늘 세계

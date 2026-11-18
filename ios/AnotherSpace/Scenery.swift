@@ -130,6 +130,8 @@ final class Scenery {
         case "gallery":
             if sky { addBirds(3, R: R, floorY: floorY, color: [0.15, 0.15, 0.15], using: &g) }
             addDust(floorY: floorY)
+        case "music":
+            break                    // 음악감상실: 턴테이블·랙·스피커는 ListeningRoom (ExploreSession)
         default:   // 집 (숲속 통나무집)
             if sky { addBirds(4, R: R, floorY: floorY, color: [0.1, 0.1, 0.1], using: &g) }
             addFireplace(segs, floorY: floorY, ceilY: ceilY, using: &g)
