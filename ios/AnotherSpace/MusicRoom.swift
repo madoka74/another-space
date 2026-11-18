@@ -4,8 +4,8 @@ import RealityKit
 import MusicKit
 import simd
 
-/// 음악감상실 통째로 옮기기 막대 (가구 윗면 앞 가운데) — 잡고 끌면 턴테이블·랙·스피커가 함께 따라옴
-struct LPMoveTag: Component {}
+/// 음악감상실 기기 옮기기 막대 (턴테이블·랙·앰프·스피커마다 앞 아래) — 잡고 끌면 그 기기만 따라오고, 놓은 자리의 가장 높은 면(가구 윗면·바닥) 위에 섬
+struct LPMoveTag: Component { var unit: Int = 0 }
 
 // MARK: - Apple Music 보관함
 
@@ -323,32 +323,6 @@ enum LPArt {
         return tex(cg, look: look)
     }
 
-    /// 속지 (흰 종이, 가운데 둥근 구멍으로 판 라벨 색이 보임)
-    static func inner(_ a: LPAlbum, look: LookMode) -> TextureResource? {
-        let S = 512
-        let line = look == .line
-        var g = SeededRNG(seed: 91)
-        let cg = image(S, S) { c in
-            UIColor(white: line ? 1 : 0.93, alpha: 1).setFill()
-            c.fill(CGRect(x: 0, y: 0, width: S, height: S))
-            if !line {
-                for _ in 0..<260 {          // 종이 결
-                    let x = CGFloat(Float.random(in: 0...Float(S), using: &g)), y = CGFloat(Float.random(in: 0...Float(S), using: &g))
-                    c.setFillColor(UIColor(white: 0.86, alpha: 0.35).cgColor)
-                    c.fill(CGRect(x: x, y: y, width: CGFloat(Float.random(in: 2...9, using: &g)), height: 1))
-                }
-            }
-            let r: CGFloat = 40
-            (line ? UIColor.white : ui(a.bg)).setFill()
-            c.fillEllipse(in: CGRect(x: CGFloat(S) / 2 - r, y: CGFloat(S) / 2 - r, width: r * 2, height: r * 2))
-            c.setStrokeColor(UIColor(white: line ? 0.07 : 0.7, alpha: 1).cgColor)
-            c.setLineWidth(line ? 3 : 1.5)
-            c.strokeEllipse(in: CGRect(x: CGFloat(S) / 2 - r, y: CGFloat(S) / 2 - r, width: r * 2, height: r * 2))
-            if line { c.stroke(CGRect(x: 2, y: 2, width: S - 4, height: S - 4)) }
-        }
-        return tex(cg, look: look)
-    }
-
     /// 슬리브 뒷면 (곡 목록 대신 앨범 이름·아티스트)
     static func back(_ a: LPAlbum, look: LookMode) -> TextureResource? {
         let S = 512
@@ -449,16 +423,15 @@ final class ListeningRoom {
 
     let root = Entity()
     let base = Entity()                      // 가구 윗면 가운데 (x = 긴 쪽, z = 방 쪽, y 위)
-    private let floorNode = Entity()         // 바닥 (스피커·앰프 받침) — base 아래 바닥 높이
-    private var consoleNode: Entity?         // 가상 거실장 (실제 가구 윗면이 아닐 때)
-    private let moveBar = ModelEntity()      // 통째로 옮기기 막대
     let roomId: Int
     let look: LookMode
     private(set) var plan: Plan
     private let floorY: Float
-    private var ampOnTop = false
-    private var ampStand: Entity?
-    private var speakerEs: [Entity] = []
+    /// 따로 옮길 수 있는 기기: 0 턴테이블, 1 랙, 2 앰프, 3~ 스피커 (모두 base 기준, 놓인 면 위)
+    private var units: [Entity] = []
+    private var unitHalf: [SIMD2<Float>] = []           // 바닥 반 크기 (x, z) — 놓일 면 높이를 잴 때
+    private var tt = Entity()
+    private var amp = Entity()
     private var tint: SIMD3<Float>
     private(set) var srcTint: SIMD3<Float>
     private let groundAt: (SIMD3<Float>) -> Float
@@ -475,8 +448,6 @@ final class ListeningRoom {
     private var litAt: Float = -1
 
     // 배치 (base 기준)
-    private var ttAt = SIMD3<Float>(0, 0, 0)
-    private var rackAt = SIMD3<Float>(0, 0, 0)
     private var rackIn: Float = 0.6          // 랙 안쪽 길이
     private static let spineT: Float = 0.022
     private static let sleeveS: Float = 0.315
@@ -525,10 +496,6 @@ final class ListeningRoom {
     let backHost = Entity()                  // 뒷면 (곡 목록 창)
     /// 슬리브를 뒤집어 뒷면(곡 목록)을 봄
     private(set) var flipped = false
-    private let inner = Entity()             // 속지 (흰 종이 — 판이 이 안에 들어 있음)
-    private var innerModel: ModelEntity?
-    private var innerMats: [Mat] = []
-    private lazy var innerMove = LPMover(inner)
     private var sleeveBody: ModelEntity?
     private var sleeveMats: [Mat] = []
     private lazy var sleeveMove = LPMover(sleeve)
@@ -607,18 +574,15 @@ final class ListeningRoom {
         let fz = simd_normalize(SIMD3<Float>(plan.front.x, 0, plan.front.z))
         let fx = simd_normalize(simd_cross(up, fz))
         base.orientation = simd_quatf(simd_float3x3(columns: (fx, up, fz)))
-        base.addChild(floorNode)
-        floorNode.position = SIMD3<Float>(0, floorY - plan.top.y, 0)
         level = Self.dimIdle
         Tex.with(look) {
             layoutTop()
-            if let h = plan.virtualH { buildConsole(h) }
             buildTurntable()
             buildRack()
+            buildAmp()
             buildSleeve()
             for (p, f) in plan.speakers { buildSpeaker(at: p, facing: f) }
-            if let a = plan.ampFloor { buildAmp(floor: a) }
-            buildMoveBar()
+            for k in units.indices { addMoveBar(k) }
         }
         relight(force: true)
         lib.load()
@@ -743,8 +707,8 @@ final class ListeningRoom {
                     guard inRoom(fp), free(L.flat(fp), 0.2) else { continue }
                     let sc = conL - abs(tt - len / 2) * 0.3
                     if vb == nil || sc > vb!.1 {
-                        let hv: Float = 0.56
-                        let p = Plan(top: at3(c, L.floorY + hv), front: dir3(s.n), length: conL, depth: conD, virtualH: hv)
+                        // 바닥에 둠 (가상 가구는 만들지 않음 — 쓰는 사람이 기기마다 원하는 가구 위로 옮김)
+                        let p = Plan(top: at3(c, L.floorY), front: dir3(s.n), length: conL, depth: conD)
                         vb = (p, sc)
                     }
                 }
@@ -773,7 +737,7 @@ final class ListeningRoom {
         // 윗면이 좁으면 앰프는 바닥 받침에 (왼쪽 끝 옆)
         let avail = p.length - 0.05 - 0.45 - 0.04
         var leftUsed: Float = 0
-        if avail < 0.55 + 0.43 + 0.04 && p.virtualH == nil {
+        if avail < 0.55 + 0.43 + 0.04 {
             search: for e: Float in [0, 0.1, 0.2, 0.3] {
                 for z: Float in [0, -0.05, 0.08] {
                     let c = p.top + fx * (-(p.length / 2 + 0.3 + e)) + fz * (z - p.depth / 2 + 0.24)
@@ -899,171 +863,124 @@ final class ListeningRoom {
             for (i, e) in pool.enumerated() where i < poolMats.count && e.model != nil { e.model?.materials = poolMats[i].map(mat) }
             if let b = sleeveBody, !sleeveMats.isEmpty { b.model?.materials = sleeveMats.map(mat) }
             if let d = discModel, !discMats.isEmpty { d.model?.materials = discMats.map(mat) }
-            if let d = innerModel, !innerMats.isEmpty { d.model?.materials = innerMats.map(mat) }
         }
     }
 
     private static let walnut = SIMD3<Float>(0.62, 0.44, 0.3)
     private static let black = SIMD3<Float>(0.06, 0.06, 0.065)
 
-    /// 가상 거실장 (실제 낮은 가구가 없을 때): 호두나무 몸통, 앞 가운데 열린 칸(앰프가 윗면·바닥에 없으면 그 안에), 가는 다리
-    private func buildConsole(_ h: Float) {
-        removeConsole()
-        let cn = Entity()
-        base.addChild(cn)
-        consoleNode = cn
-        let L = plan.length, D = plan.depth
-        let legH: Float = 0.12
-        let bodyH = h - legH
-        let wood: (Float) -> Mat = { .tex("walnut", Self.walnut * 1.35, $0, 0.8) }
-        let nW = L * 0.42, sW = (L - nW) / 2, slab: Float = 0.03
-        // 양옆 문짝 칸 (속이 찬 몸통) + 가운데 열린 칸 (위·아래 판, 뒤판, 안쪽 어둡게)
-        for sx: Float in [-1, 1] {
-            box([sW, bodyH, D], wood, at: [sx * (nW / 2 + sW / 2), -bodyH / 2, 0], in: cn, tile: 0.8)
-            box([0.004, bodyH * 0.86, 0.004], { .solid(SIMD3<Float>(0.08, 0.06, 0.05), $0) }, at: [sx * (nW / 2 + sW / 2), -bodyH / 2, D / 2 + 0.002], in: cn)
-            box([0.012, 0.1, 0.012], { _ in .metal(SIMD3<Float>(0.75, 0.6, 0.38), 0.3) }, at: [sx * (nW / 2 + sW / 2 - 0.025), -bodyH * 0.45, D / 2 + 0.008], in: cn)
-        }
-        box([nW, slab, D], wood, at: [0, -slab / 2, 0], in: cn, tile: 0.8)
-        box([nW, slab, D], wood, at: [0, -bodyH + slab / 2, 0], in: cn, tile: 0.8)
-        box([nW, bodyH - slab * 2, 0.015], { .solid(SIMD3<Float>(0.12, 0.09, 0.07), $0 * 0.7) }, at: [0, -bodyH / 2, -D / 2 + 0.0075], in: cn)
-        for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
-            let e = cyl(legH, 0.014, .solid(SIMD3<Float>(0.22, 0.16, 0.11), 0.8), at: [sx * (L / 2 - 0.06), -bodyH - legH / 2, sz * (D / 2 - 0.06)], in: cn)
-            e.orientation = simd_quatf(angle: sx * 0.08, axis: [0, 0, 1])
-        }
-        // 열린 칸 안 앰프 (윗면·바닥 받침에 앰프가 없을 때)
-        if !ampOnTop && ampStand == nil {
-            let ampRoot = Entity()
-            ampRoot.position = [0, -bodyH + slab, D / 2 - 0.205]
-            cn.addChild(ampRoot)
-            buildAmpBody(in: ampRoot, scale: min(1, (nW - 0.03) / 0.43, (bodyH - slab * 2 - 0.02) / 0.152))
-        }
-    }
-
-    /// 가상 거실장을 치움 (그 안 앰프가 있었으면 바닥 받침으로 옮겨 앰프는 늘 남게)
-    private func removeConsole() {
-        guard let cn = consoleNode else { return }
-        let hadAmp = !ampOnTop && ampStand == nil
-        lit.removeAll { e in
-            var c: Entity? = e.0
-            while let x = c { if x === cn { return true }; c = x.parent }
-            return false
-        }
-        cn.removeFromParent()
-        consoleNode = nil
-        if hadAmp {
-            let p = base.convert(position: SIMD3<Float>(-(plan.length / 2 + 0.3), 0, 0), to: root)
-            let f = base.convert(direction: SIMD3<Float>(0, 0, 1), to: root)
-            Tex.with(look) { buildAmp(floor: (p, f)) }
-        }
-    }
-
-    /// 윗면 위 자리: 오른쪽 끝 턴테이블, 가운데 랙, 넓으면 왼쪽 끝 앰프
+    /// 처음 자리: 윗면 오른쪽 끝 턴테이블, 가운데 랙, 넓으면 왼쪽 끝 앰프 (좁으면 앰프는 왼쪽 옆 바닥)
+    private var ttAt0 = SIMD3<Float>(0, 0, 0)
+    private var rackAt0 = SIMD3<Float>(0, 0, 0)
+    private var ampAt0 = SIMD3<Float>(0, 0, 0)
     private func layoutTop() {
         let L = plan.length, D = plan.depth
         let ttW: Float = 0.45, ttD: Float = 0.355
         let zTT: Float = D >= ttD ? D / 2 - ttD / 2 - 0.015 : 0          // 앞쪽에 붙여 (깊은 윗면이면 뒤가 남음)
-        ttAt = SIMD3<Float>(L / 2 - ttW / 2 - 0.025, 0, zTT)
+        ttAt0 = SIMD3<Float>(L / 2 - ttW / 2 - 0.025, 0, zTT)
         let avail = L - 0.05 - ttW - 0.04
-        let ampTop = plan.virtualH == nil && plan.ampFloor == nil && avail >= 0.55 + 0.43 + 0.04
-        ampOnTop = ampTop
+        let ampTop = plan.ampFloor == nil && avail >= 0.55 + 0.43 + 0.04
         var left = -L / 2 + 0.025
         if ampTop {
-            let a = Entity()
-            a.position = [left + 0.215, 0, max(-(D / 2 - 0.19), min(D / 2 - 0.2, 0))]
-            base.addChild(a)
-            buildAmpBody(in: a, scale: 1)
+            ampAt0 = SIMD3<Float>(left + 0.215, 0, max(-(D / 2 - 0.19), min(D / 2 - 0.2, 0)))
             left += 0.43 + 0.04
+        } else if let a = plan.ampFloor {
+            let pb = base.convert(position: a.0, from: root)
+            ampAt0 = SIMD3<Float>(pb.x, floorY - plan.top.y, pb.z)
+        } else {
+            ampAt0 = SIMD3<Float>(-L / 2 - 0.3, floorY - plan.top.y, 0)
         }
-        let right = ttAt.x - ttW / 2 - 0.04
+        let right = ttAt0.x - ttW / 2 - 0.04
         let outer = max(0.4, min(1.1, right - left))
         rackIn = outer - Self.wallT * 2
         let zR: Float = D >= Self.rackD ? D / 2 - Self.rackD / 2 - 0.02 : 0
-        rackAt = SIMD3<Float>(right - outer / 2, 0, zR)
+        rackAt0 = SIMD3<Float>(right - outer / 2, 0, zR)
     }
 
-    // MARK: 통째로 옮기기
-    /// 가구 윗면 앞 가운데 막대 (창 막대처럼) — 잡고 끌면 감상실 전체가 따라오고 늘 나를 향함, 놓으면 그 자리 가구 윗면(없으면 가상 거실장)에 앉음
-    private func buildMoveBar() {
+    /// 턴테이블·랙 기준 자리를 base 기준으로
+    private func tp(_ v: SIMD3<Float>) -> SIMD3<Float> { tt.convert(position: v, to: base) }
+    private func rp(_ v: SIMD3<Float>) -> SIMD3<Float> { rack.convert(position: v, to: base) }
+
+    // MARK: 기기마다 옮기기
+    /// 기기 앞 아래 가운데 막대 (창 막대 모양)
+    private func addMoveBar(_ k: Int) {
         LPMoveTag.registerComponent()
-        moveBar.model = ModelComponent(mesh: .generateBox(width: 0.16, height: 0.012, depth: 0.012, cornerRadius: 0.006),
-                                       materials: [UnlitMaterial(color: UIColor(white: 0.92, alpha: 1))])
-        moveBar.name = "lpmove"
-        moveBar.position = SIMD3<Float>(0, 0.012, plan.depth / 2 + 0.06)
-        moveBar.components.set(LPMoveTag())
-        moveBar.components.set(InputTargetComponent())
-        moveBar.components.set(CollisionComponent(shapes: [.generateBox(size: [0.3, 0.08, 0.08])]))
-        moveBar.components.set(HoverEffectComponent())
-        base.addChild(moveBar)
+        let bar = ModelEntity(mesh: .generateBox(width: 0.14, height: 0.012, depth: 0.012, cornerRadius: 0.006),
+                              materials: [UnlitMaterial(color: UIColor(white: 0.92, alpha: 1))])
+        bar.name = "lpmove"
+        bar.position = SIMD3<Float>(0, 0.012, unitHalf[k].y + 0.05)
+        bar.components.set(LPMoveTag(unit: k))
+        bar.components.set(InputTargetComponent())
+        bar.components.set(CollisionComponent(shapes: [.generateBox(size: [0.26, 0.08, 0.08])]))
+        bar.components.set(HoverEffectComponent())
+        units[k].addChild(bar)
     }
 
-    private var moveFrom: (SIMD3<Float>, SIMD3<Float>)?      // (손 자리, 그때 base 자리) — 저장 좌표
-    private var moved = false
-
-    /// 옮기는 중 (손 자리·머리, 저장 좌표)
-    func moveDrag(to p: SIMD3<Float>, head: SIMD3<Float>) {
-        if moveFrom == nil { moveFrom = (p, base.position); moved = false }
-        guard let mf = moveFrom else { return }
-        let p0 = mf.0, b0 = mf.1
-        var np = b0 + SIMD3<Float>(p.x - p0.x, 0, p.z - p0.z)
-        np.y = b0.y
-        if simd_length(SIMD2<Float>(np.x - b0.x, np.z - b0.z)) > 0.01 { moved = true }
-        base.position = np
-        // 앞(방 쪽)이 나를 향하게
-        var f = head - np; f.y = 0
-        if simd_length(f) > 0.3 {
-            f = simd_normalize(f)
-            let up = SIMD3<Float>(0, 1, 0)
-            let x = simd_normalize(simd_cross(up, f))
-            base.orientation = simd_slerp(base.orientation, simd_quatf(simd_float3x3(columns: (x, up, f))), 0.25)
-        }
+    private func addUnit(_ e: Entity, half: SIMD2<Float>) {
+        units.append(e)
+        unitHalf.append(half)
     }
 
-    /// 옮기기 끝: 그 자리 높이에 앉힘. 옮겼으면 새 배치를 돌려줌 (저장용)
-    func moveEnd() -> Plan? {
-        moveFrom = nil
-        guard moved else { return nil }
-        moved = false
-        // 윗면 전체가 같은 높이(30~95cm)의 실제 가구 위인지
-        var hs: [Float] = []
-        var x = -plan.length / 2 + 0.05
-        while x <= plan.length / 2 - 0.05 + 1e-3 {
-            for z in [-plan.depth / 2 + 0.05, 0, plan.depth / 2 - 0.05] {
-                hs.append(groundAt(base.convert(position: SIMD3<Float>(x, 0, z), to: root)) - floorY)
+    /// 기기가 놓일 면 높이 (base 기준): 그 기기 바닥 넓이 안 가장 높은 가구 윗면 — 없으면 바닥. 가구 속으로 가라앉지 않음
+    private func surfaceY(_ k: Int, at c: SIMD3<Float>, rot q: simd_quatf) -> Float {
+        let h = unitHalf[k]
+        var top = floorY
+        for a: Float in [-1, -0.5, 0, 0.5, 1] {
+            for b: Float in [-1, 0, 1] {
+                let pb = c + q.act(SIMD3<Float>(a * h.x * 0.9, 0, b * h.y * 0.9))
+                top = max(top, groundAt(base.convert(position: pb, to: root)))
             }
-            x += 0.1
         }
-        let lo = hs.min() ?? 0, hi = hs.max() ?? 0
-        let real = lo >= 0.3 && hi <= 0.95 && hi - lo < 0.07
-        let h: Float = real ? (lo + hi) / 2 : 0.56
-        base.position.y = floorY + h
-        floorNode.position = SIMD3<Float>(0, floorY - base.position.y, 0)
-        Tex.with(look) {
-            if real { removeConsole() } else if consoleNode == nil || plan.virtualH == nil { plan.virtualH = h; buildConsole(h) }
-        }
-        plan.virtualH = real ? nil : h
-        relight(force: true)
-        // 저장할 배치
-        plan.top = base.position
-        plan.front = base.convert(direction: SIMD3<Float>(0, 0, 1), to: root)
-        plan.speakers = speakerEs.map { e in
+        return top - base.position.y
+    }
+
+    private var moveFrom: (Int, SIMD3<Float>, SIMD3<Float>)?      // (기기, 손 자리, 그때 기기 자리) — base 기준
+
+    /// 옮기는 중 (손 자리·머리, 저장 좌표): 손을 따라 바닥 위를 미끄러지고, 그 자리 가장 높은 면에 바로 앉아 보임, 앞이 나를 향함
+    func moveDrag(unit k: Int, to p: SIMD3<Float>, head: SIMD3<Float>) {
+        guard k < units.count else { return }
+        let e = units[k]
+        let pb = base.convert(position: p, from: root)
+        if moveFrom?.0 != k { moveFrom = (k, pb, e.position) }
+        guard let mf = moveFrom else { return }
+        var np = mf.2 + SIMD3<Float>(pb.x - mf.1.x, 0, pb.z - mf.1.z)
+        var f = base.convert(position: head, from: root) - np; f.y = 0
+        var q = e.orientation
+        if simd_length(f) > 0.3 { q = simd_slerp(q, simd_quatf(angle: atan2(f.x, f.z), axis: [0, 1, 0]), 0.25) }
+        np.y = surfaceY(k, at: np, rot: q)
+        e.position = np
+        e.orientation = q
+    }
+
+    func moveEnd() { if moveFrom != nil { moveFrom = nil; Sfx.play("lp_click", in: base, at: .zero, gain: -26) } }
+
+    /// 기기 자리 저장용 (기기마다 x, 바닥 기준 높이, z, 방향 — 저장 좌표)
+    func unitPoses() -> [Float] {
+        var a: [Float] = [2, Float(units.count)]
+        for e in units {
             let p = e.convert(position: .zero, to: root)
-            return (SIMD3<Float>(p.x, floorY, p.z), e.convert(direction: SIMD3<Float>(0, 0, 1), to: root))
+            let f = e.convert(direction: SIMD3<Float>(0, 0, 1), to: root)
+            a += [p.x, p.y - floorY, p.z, atan2(f.x, f.z)]
         }
-        if let a = ampStand {
-            let p = a.convert(position: .zero, to: root)
-            plan.ampFloor = (SIMD3<Float>(p.x, floorY, p.z), a.convert(direction: SIMD3<Float>(0, 0, 1), to: root))
-        } else {
-            plan.ampFloor = nil
+        return a
+    }
+
+    func applyUnitPoses(_ a: [Float]) {
+        guard a.count >= 2, a[0] == 2, Int(a[1]) == units.count, a.count == 2 + units.count * 4 else { return }
+        for (k, e) in units.enumerated() {
+            let i = 2 + k * 4
+            e.setPosition(SIMD3<Float>(a[i], floorY + a[i + 1], a[i + 2]), relativeTo: root)
+            e.setOrientation(simd_quatf(angle: a[i + 3], axis: [0, 1, 0]), relativeTo: root)
+            // 가구가 바뀌었을 수 있으니 그 자리 면에 다시 앉힘
+            e.position.y = surfaceY(k, at: e.position, rot: e.orientation)
         }
-        Sfx.play("lp_click", in: base, at: .zero, gain: -24)
-        return plan
     }
 
     // MARK: 턴테이블
     private func buildTurntable() {
-        let tt = Entity()
-        tt.position = ttAt
+        tt.position = ttAt0
         base.addChild(tt)
+        addUnit(tt, half: SIMD2<Float>(0.225, 0.18))
         let W: Float = 0.45, D: Float = 0.355
         // 받침 발 넷, 몸통 (검은 무광), 위판
         for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
@@ -1186,10 +1103,11 @@ final class ListeningRoom {
     // MARK: 랙
     private func buildRack() {
         let rk = Entity()
-        rk.position = rackAt
+        rk.position = rackAt0
         base.addChild(rk)
         rack = rk
         let W = rackIn + Self.wallT * 2, H = Self.rackH, D = Self.rackD, T = Self.wallT
+        addUnit(rk, half: SIMD2<Float>(W / 2, D / 2))
         let wood: (Float) -> Mat = { .tex("walnut", Self.walnut * 1.25, $0, 0.6) }
         box([W, T, D], wood, at: [0, T / 2, 0], in: rk, tile: 0.6)
         for sx: Float in [-1, 1] { box([T, H, D], wood, at: [sx * (W / 2 - T / 2), H / 2, 0], in: rk, tile: 0.6) }
@@ -1276,11 +1194,6 @@ final class ListeningRoom {
         backHost.position = [0, 0, -0.0034]
         backHost.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0])
         sleeve.addChild(backHost)
-        inner.isEnabled = false
-        base.addChild(inner)
-        let im = ModelEntity()
-        inner.addChild(im)
-        innerModel = im
         disc.isEnabled = false
         base.addChild(disc)
         let dm = ModelEntity()
@@ -1303,16 +1216,6 @@ final class ListeningRoom {
             sleeveBody?.model = ModelComponent(mesh: m, materials: Tex.with(look) { sleeveMats.map(mat) })
             if look == .line, let b = sleeveBody { for c in Array(b.children) where c.name == "inkHull" { c.removeFromParent() }; outline(b, parts: 3) }
         }
-        // 속지: 흰 종이 (가운데 둥근 구멍으로 라벨 색이 보임)
-        var ifr = LPMesh(), iedge = LPMesh()
-        let isz = SIMD3<Float>(S - 0.01, S - 0.008, 0.0016)
-        ifr.boxFace(.zero, isz, axis: 2, sign: 1, tile: 0); ifr.boxFace(.zero, isz, axis: 2, sign: -1, tile: 0)
-        for (ax, sg) in [(0, Float(1)), (0, -1), (1, 1), (1, -1)] { iedge.boxFace(.zero, isz, axis: ax, sign: sg, tile: 0) }
-        let paper = Tex.with(look) { LPArt.inner(a, look: look) }
-        innerMats = [.img(paper, SIMD3<Float>(1, 1, 1) * tint), .solid(SIMD3<Float>(0.9, 0.89, 0.86), 0.8)]
-        if let m = LPMesh.mesh([ifr, iedge], "lpInner") {
-            innerModel?.model = ModelComponent(mesh: m, materials: Tex.with(look) { innerMats.map(mat) })
-        }
         // 판: 위·아래 면 (곡 사이 띠까지 그린 그림) + 옆
         var top = LPMesh(), bot = LPMesh(), side = LPMesh()
         top.cap(r: 0.151, y: 0.001, up: true, seg: 96)
@@ -1326,11 +1229,11 @@ final class ListeningRoom {
         }
     }
 
-    // 자리 (base 기준)
+    // 자리 (base 기준 — 랙·턴테이블은 따로 옮겨졌을 수 있으므로 그 기기 기준으로 잼)
     private func slotPose(_ i: Int) -> Transform {
         var tr = Transform()
-        tr.translation = rackAt + SIMD3<Float>(slotX(i), Self.wallT + Self.sleeveS / 2 + 0.001, 0)
-        tr.rotation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
+        tr.translation = rp(SIMD3<Float>(slotX(i), Self.wallT + Self.sleeveS / 2 + 0.001, 0))
+        tr.rotation = rack.orientation * simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
         return tr
     }
 
@@ -1339,7 +1242,7 @@ final class ListeningRoom {
 
     private func presentPose(_ headB: SIMD3<Float>) -> Transform {
         let i = sel ?? 0
-        var p = rackAt + SIMD3<Float>(max(-rackIn / 2 + 0.16, min(rackIn / 2 - 0.16, slotX(i))), 0.62, Self.rackD / 2 + 0.1)
+        var p = rp(SIMD3<Float>(max(-rackIn / 2 + 0.16, min(rackIn / 2 - 0.16, slotX(i))), 0.62, Self.rackD / 2 + 0.1))
         p.y += 0.004 * sin(t * 1.3)
         var to = headB - p
         to.y *= 0.6
@@ -1354,38 +1257,38 @@ final class ListeningRoom {
     /// 재생 중 앨범 자켓: 플레이어 바로 뒤 투명 받침에 세워 플레이어 위로 보이게 (톤암 추 왼쪽)
     private func standPose() -> Transform {
         var tr = Transform()
-        tr.translation = ttAt + SIMD3<Float>(Self.spindle.x - 0.02, Self.standY + Self.sleeveS / 2 + 0.004, -0.1775 - 0.014)
-        tr.rotation = flipRot(simd_quatf(angle: -0.1, axis: [1, 0, 0]))
+        tr.translation = tp(SIMD3<Float>(Self.spindle.x - 0.02, Self.standY + Self.sleeveS / 2 + 0.004, -0.1775 - 0.014))
+        tr.rotation = flipRot(tt.orientation * simd_quatf(angle: -0.1, axis: [1, 0, 0]))
         return tr
     }
     private static let standY: Float = 0.15
 
-    /// 판을 꺼내고 넣는 자리: 플레이어 왼쪽 위에 자켓을 세워 들고(표지가 나를 향함), 속지가 오른쪽 열린 쪽으로 나오면 플래터 바로 위
+    /// 판을 넣고 빼는 자켓 자리: 플레이어 왼쪽 위에 곧게 세워 표지가 앞(나)을 봄 — 열린 쪽(오른쪽)으로 판이 지름만큼 나오면
+    /// 판 가운데가 스핀들 바로 위 (판 위 40cm)
     private func workPose() -> Transform {
         var tr = Transform()
-        tr.translation = ttAt + SIMD3<Float>(Self.spindle.x - Self.innerOut, 0.53, Self.spindle.z)
-        tr.rotation = simd_quatf(angle: 0, axis: [0, 1, 0])
+        tr.translation = tp(SIMD3<Float>(Self.spindle.x - Self.slideOut, Self.recY + 0.40, Self.spindle.z))
+        tr.rotation = tt.orientation
         return tr
     }
-    private static let innerOut: Float = 0.322
+    private static let slideOut: Float = 0.318                  // 판이 자켓에서 다 빠져나오는 거리 (지름 + 1cm)
 
-    /// 속지 자리: 자켓 안 / 열린 쪽으로 다 나옴 / 나온 뒤 세로로 세움(열린 쪽이 위)
-    private func innerPose(_ j: Transform, out: Bool, up: Bool) -> Transform {
+    /// 판 자리: 자켓 안 (같은 면), out 이면 열린 쪽으로 다 빠져나옴
+    private func discIn(_ j: Transform, out: Bool = false) -> Transform {
         var tr = j
-        if out { tr.translation = j.translation + j.rotation.act(SIMD3<Float>(Self.innerOut, 0, 0)) }
-        if up { tr.rotation = j.rotation * simd_quatf(angle: .pi / 2, axis: [0, 0, 1]) }
-        return tr
-    }
-
-    /// 판 자리: 그 종이(자켓·속지) 안에 같은 면으로
-    private func discIn(_ paper: Transform) -> Transform {
-        var tr = paper
-        tr.rotation = paper.rotation * simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        tr.rotation = j.rotation * simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+        if out { tr.translation = j.translation + j.rotation.act(SIMD3<Float>(Self.slideOut, 0, 0)) }
         return tr
     }
 
     /// 판이 놓이는 자리 (base 기준, 스핀들 위)
-    private var spindleB: SIMD3<Float> { ttAt + SIMD3<Float>(Self.spindle.x, Self.recY - 0.001, Self.spindle.z) }
+    private var spindleB: SIMD3<Float> { tp(SIMD3<Float>(Self.spindle.x, Self.recY - 0.001, Self.spindle.z)) }
+    private func seatPose(lift: Float) -> Transform {
+        var tr = Transform()
+        tr.translation = spindleB + SIMD3<Float>(0, lift, 0)
+        tr.rotation = tt.orientation
+        return tr
+    }
 
     // MARK: 손가락으로 랙 만지기
     /// 등에 손가락이 닿은 채 (한 손씩): 시작 때, 시작 자리 x, 그때 넘김, 옆으로 움직였는지, 빠르기 재기
@@ -1530,7 +1433,7 @@ final class ListeningRoom {
         guard phase == .held else { return }
         let d = sleeve.position - spindleB
         if simd_length(SIMD2<Float>(d.x, d.z)) < 0.17 && d.y > -0.04 && d.y < 0.3 { setOnPlayer(); return }
-        let r = sleeve.position - rackAt
+        let r = rack.convert(position: sleeve.position, from: base)
         if abs(r.x) < rackIn / 2 + 0.05 && abs(r.z) < Self.rackD / 2 + 0.12 && r.y > Self.rackH - 0.05 && r.y < Self.rackH + 0.45 { putBack(); return }
         fallV = simd_length(vel) > 6 ? simd_normalize(vel) * 6 : vel
         fallW = simd_length(spin) > 12 ? simd_normalize(spin) * 12 : spin
@@ -1540,50 +1443,28 @@ final class ListeningRoom {
     /// 쥔 손을 놓게 해야 하는지 (플레이어에 얹혀 손에서 떠남)
     var heldReleased: Bool { phase != .held }
 
-    /// 판을 플레이어에 (실제 순서대로):
-    /// 자켓을 플레이어 왼쪽 위에 세워 들고 → 속지가 열린 쪽으로 미끄러져 나와 플래터 위에 섬 → 속지를 세로로 돌려 열린 쪽을 위로 →
-    /// 판이 속지에서 위로 빠져나옴 → 판을 눕히며 스핀들 위로 → 구멍을 맞춰 천천히 내려앉음. 그동안 속지는 자켓에 다시 들어가고,
-    /// 판이 앉으면 자켓은 플레이어 뒤 받침에 섬
+    /// 판을 플레이어에: 자켓을 플레이어 왼쪽 위에 세워 들면 → 판이 열린 쪽으로 곧게 미끄러져 나와(판 가운데가 스핀들 위) →
+    /// 그 자리에서 눕혀지며 내려와 → 구멍을 스핀들에 맞춰 마지막 1.5cm 를 살며시 내려앉음 → 자켓은 플레이어 뒤 받침으로
     private func setOnPlayer() {
         guard album != nil else { return }
         phase = .setting
         flipped = false
         sleeveMove.cancel()
         let w = workPose()
-        Sfx.play("lp_sleeve", in: base, at: sleeve.position, gain: -18)
-        sleeveMove.go([.init(to: w, dur: 0.65, arc: 0.04, done: { [weak self] in self?.setStep2(w) })])
+        sleeveMove.go([.init(to: w, dur: 0.5, arc: 0.03, done: { [weak self] in self?.slideOutDisc(w) })])
         prepareQueue()
     }
 
-    private func setStep2(_ w: Transform) {
-        inner.transform = w
-        inner.isEnabled = true
+    private func slideOutDisc(_ w: Transform) {
         disc.transform = discIn(w)
         disc.isEnabled = true
-        let out = innerPose(w, out: true, up: false), outUp = innerPose(w, out: true, up: true)
-        Sfx.play("lp_sleeve", in: base, at: out.translation, gain: -14, speed: 0.9)
-        innerMove.go([.init(to: out, dur: 0.85), .init(to: outUp, dur: 0.45)])
-        discMove.go([.init(to: discIn(out), dur: 0.85), .init(to: discIn(outUp), dur: 0.45, done: { [weak self] in self?.setStep3(w) })])
-    }
-
-    private func setStep3(_ w: Transform) {
-        let outUp = innerPose(w, out: true, up: true)
-        var up = discIn(outUp)
-        up.translation.y += Self.sleeveS - 0.004                 // 판 지름만큼 위로 (속지 위 열린 쪽으로 빠져나옴)
-        var over = Transform()
-        over.translation = spindleB + SIMD3<Float>(0, 0.03, 0)
-        var seat = Transform()
-        seat.translation = spindleB
-        Sfx.play("lp_slide", in: base, at: outUp.translation, gain: -16)
+        var flat = seatPose(lift: 0.015)
+        flat.rotation = tt.orientation
+        Sfx.play("lp_slide", in: base, at: w.translation, gain: -16)
         discMove.go([
-            .init(to: up, dur: 0.7, done: { [weak self] in
-                guard let self else { return }
-                // 판이 빠지면 속지는 눕혀 자켓으로 다시
-                self.innerMove.go([.init(to: self.innerPose(w, out: true, up: false), dur: 0.45),
-                                   .init(to: w, dur: 0.75, done: { [weak self] in self?.inner.isEnabled = false })])
-            }),
-            .init(to: over, dur: 0.85),
-            .init(to: seat, dur: 0.6, done: { [weak self] in self?.landed() }),
+            .init(to: discIn(w, out: true), dur: 0.55),
+            .init(to: flat, dur: 0.6),
+            .init(to: seatPose(lift: 0), dur: 0.3, done: { [weak self] in self?.landed() }),
         ])
     }
 
@@ -1596,8 +1477,7 @@ final class ListeningRoom {
         onPlatter = true
         sheen?.isEnabled = true
         Sfx.play("lp_click", in: base, at: spindleB, gain: -20)
-        Sfx.play("lp_sleeve", in: base, at: sleeve.position, gain: -20, speed: 1.1)
-        sleeveMove.go([.init(to: standPose(), dur: 0.85, arc: 0.04, done: { [weak self] in self?.phase = .ready })])
+        sleeveMove.go([.init(to: standPose(), dur: 0.6, arc: 0.03, done: { [weak self] in self?.phase = .ready })])
     }
 
     // MARK: 재생 버튼
@@ -1611,7 +1491,7 @@ final class ListeningRoom {
             queued = false
             prepareQueue()
         }
-        Sfx.play("lp_click", in: base, at: ttAt + SIMD3<Float>(-0.18, 0.1, 0.15), gain: -18)
+        Sfx.play("lp_click", in: base, at: tp(SIMD3<Float>(-0.18, 0.1, 0.15)), gain: -18)
         cueTo(radius(), play: true)
     }
 
@@ -1619,7 +1499,7 @@ final class ListeningRoom {
         guard recordSet else { return }
         if armMode == .track || armMode == .cue || armMode == .hover {
             if armMode == .track { player.pause(); syncPos() }
-            Sfx.play("lp_click", in: base, at: ttAt + SIMD3<Float>(-0.18, 0.1, 0.15), gain: -18)
+            Sfx.play("lp_click", in: base, at: tp(SIMD3<Float>(-0.18, 0.1, 0.15)), gain: -18)
             armMode = .ret
             armStep = 0
         }
@@ -1665,8 +1545,8 @@ final class ListeningRoom {
     }
     private var ejectWait = false
 
-    /// 꺼내기 이어서 (실제 순서대로): 바늘이 제자리, 플래터가 멈추면 → 판을 스핀들에서 곧게 들어 올림 → 자켓을 플레이어 왼쪽 위로 가져와
-    /// 속지를 꺼내 열린 쪽을 위로 → 판을 세워 속지 안으로 내려 넣음 → 속지를 눕혀 자켓에 넣음 → 자켓을 랙 제자리 위에서 세로로 맞춰 천천히 꽂음
+    /// 꺼내기 이어서: 바늘이 제자리, 플래터가 멈추면 → 판을 스핀들에서 곧게 들어 올리고(자켓은 플레이어 왼쪽 위로) →
+    /// 판을 세우며 자켓 열린 쪽 앞으로 → 자켓 안으로 곧게 밀어 넣음 → 자켓을 랙 제자리 위에서 세로로 맞춰 천천히 꽂음
     private func ejectStep() {
         guard ejectWait, armMode == .rest, spin < 0.05, sel != nil else { return }
         ejectWait = false
@@ -1679,52 +1559,36 @@ final class ListeningRoom {
         base.addChild(disc)
         disc.transform = Transform(matrix: W)
         var lift = disc.transform
-        lift.translation.y += 0.045                                // 스핀들(2cm)을 다 빠져나오게 곧게 위로
-        discMove.go([.init(to: lift, dur: 0.6)])
+        lift.translation.y += 0.03                                 // 스핀들(2cm)을 다 빠져나오게 곧게 위로
         let w = workPose()
         Sfx.play("lp_click", in: base, at: spindleB, gain: -24)
-        sleeveMove.go([.init(to: w, dur: 0.85, arc: 0.04, done: { [weak self] in self?.ejectStep2(w) })])
-    }
-
-    private func ejectStep2(_ w: Transform) {
-        inner.transform = w
-        inner.isEnabled = true
-        let out = innerPose(w, out: true, up: false), outUp = innerPose(w, out: true, up: true)
-        Sfx.play("lp_sleeve", in: base, at: out.translation, gain: -14, speed: 0.9)
-        innerMove.go([.init(to: out, dur: 0.8), .init(to: outUp, dur: 0.45, done: { [weak self] in self?.ejectStep3(w) })])
-    }
-
-    private func ejectStep3(_ w: Transform) {
-        let outUp = innerPose(w, out: true, up: true)
-        var above = discIn(outUp)
-        above.translation.y += Self.sleeveS - 0.004
-        Sfx.play("lp_slide", in: base, at: outUp.translation, gain: -16)
+        sleeveMove.go([.init(to: w, dur: 0.55, arc: 0.03)])
         discMove.go([
-            .init(to: above, dur: 0.95, arc: 0.03),
-            .init(to: discIn(outUp), dur: 0.75, done: { [weak self] in
+            .init(to: lift, dur: 0.3),
+            .init(to: discIn(w, out: true), dur: 0.6),
+            .init(to: discIn(w), dur: 0.5, done: { [weak self] in
                 guard let self else { return }
-                self.disc.isEnabled = false                     // 속지 안
-                self.innerMove.go([.init(to: self.innerPose(w, out: true, up: false), dur: 0.45),
-                                   .init(to: w, dur: 0.8, done: { [weak self] in
-                                       guard let self else { return }
-                                       self.inner.isEnabled = false
-                                       self.ejectStep4()
-                                   })])
+                self.disc.isEnabled = false                         // 자켓 안
+                self.ejectReturn()
             }),
         ])
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.9))
+            guard let self, self.phase == .ejecting else { return }
+            Sfx.play("lp_slide", in: self.base, at: w.translation, gain: -16)
+        }
     }
 
-    private func ejectStep4() {
+    private func ejectReturn() {
         guard let i = sel else { return }
-        Sfx.play("lp_sleeve", in: base, at: sleeve.position, gain: -16)
         var above = slotPose(i)
         above.translation.y += Self.sleeveS + 0.04
         var near = slotPose(i)
         near.translation.y += 0.04
         sleeveMove.go([
-            .init(to: above, dur: 0.8, arc: 0.06),
-            .init(to: near, dur: 0.4),
-            .init(to: slotPose(i), dur: 0.5, done: { [weak self] in
+            .init(to: above, dur: 0.6, arc: 0.05),
+            .init(to: near, dur: 0.3),
+            .init(to: slotPose(i), dur: 0.4, done: { [weak self] in
                 guard let self else { return }
                 self.sleeve.isEnabled = false
                 self.sel = nil
@@ -1736,6 +1600,7 @@ final class ListeningRoom {
                 self.layoutSpines()
             }),
         ])
+        Sfx.play("lp_sleeve", in: base, at: sleeve.position, gain: -16)
     }
 
     // MARK: 곡
@@ -1847,7 +1712,6 @@ final class ListeningRoom {
         tickRack(dt)
         sleeveMove.tick(dt)
         discMove.tick(dt)
-        innerMove.tick(dt)
         switch phase {
         case .presented, .ready:
             // 떠 있을 땐 나를 향해, 받침에 섰을 땐 그 자리 — 뒤집으면 반 바퀴 돌아 뒷면
@@ -1944,11 +1808,10 @@ final class ListeningRoom {
 
     /// base 기준 아래 면 높이 (랙·턴테이블 위, 가구 윗면, 바닥)
     private func groundB(_ p: SIMD3<Float>) -> Float {
-        let r = p - rackAt
-        if abs(r.x) < rackIn / 2 + 0.02, abs(r.z) < Self.rackD / 2 { return Self.rackH }
-        let tq = p - ttAt
-        if abs(tq.x) < 0.225, abs(tq.z) < 0.18 { return onPlatter ? Self.recY + 0.002 : 0.12 }
-        if abs(p.x) < plan.length / 2, abs(p.z) < plan.depth / 2 { return 0 }
+        let r = rack.convert(position: p, from: base)
+        if abs(r.x) < rackIn / 2 + 0.02, abs(r.z) < Self.rackD / 2 { return rack.position.y + Self.rackH }
+        let tq = tt.convert(position: p, from: base)
+        if abs(tq.x) < 0.225, abs(tq.z) < 0.18 { return tt.position.y + (onPlatter ? Self.recY + 0.002 : 0.12) }
         let s = base.convert(position: p, to: root)
         return groundAt(s) - base.position.y
     }
@@ -1974,7 +1837,7 @@ final class ListeningRoom {
         case .cue:
             switch armStep {
             case 0:
-                if liftTo(up, down: false) { armStep = 1; Sfx.play("lp_lift", in: base, at: ttAt + SIMD3<Float>(0.1, 0.13, 0), gain: -24) }
+                if liftTo(up, down: false) { armStep = 1; Sfx.play("lp_lift", in: base, at: tp(SIMD3<Float>(0.1, 0.13, 0)), gain: -24) }
             case 1:
                 if swing(Self.phiFor(armR)) && spin > Self.rpm * 0.85 { armStep = 2 }
             default:
@@ -1988,7 +1851,7 @@ final class ListeningRoom {
             switch armStep {
             case 0:
                 stopCrackle()
-                if liftTo(up, down: false) { armStep = 1; Sfx.play("lp_lift", in: base, at: ttAt + SIMD3<Float>(0.1, 0.13, 0), gain: -24) }
+                if liftTo(up, down: false) { armStep = 1; Sfx.play("lp_lift", in: base, at: tp(SIMD3<Float>(0.1, 0.13, 0)), gain: -24) }
             case 1:
                 if swing(.pi / 2) { armStep = 2 }
             default:
@@ -2048,11 +1911,11 @@ final class ListeningRoom {
     private func buildSpeaker(at p: SIMD3<Float>, facing f: SIMD3<Float>) {
         let sp = Entity()
         let pb = base.convert(position: p, from: root)
-        sp.position = SIMD3<Float>(pb.x, 0, pb.z)                 // 바닥 마디 기준 (가구 높이가 바뀌어도 바닥에)
+        sp.position = SIMD3<Float>(pb.x, floorY - plan.top.y, pb.z)        // 바닥
         let fb = base.convert(direction: f, from: root)
         sp.orientation = simd_quatf(angle: atan2(fb.x, fb.z), axis: [0, 1, 0])
-        floorNode.addChild(sp)
-        speakerEs.append(sp)
+        base.addChild(sp)
+        addUnit(sp, half: SIMD2<Float>(0.17, 0.21))
         let W: Float = 0.22, H: Float = 0.96, D: Float = 0.3
         box([W + 0.06, 0.022, D + 0.06], { .solid(SIMD3<Float>(0.09, 0.09, 0.1), $0) }, at: [0, 0.011 + 0.012, 0], in: sp)
         for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
@@ -2093,23 +1956,12 @@ final class ListeningRoom {
         _ = cyl(0.006, 0.026, .solid(SIMD3<Float>(0.01, 0.01, 0.01), 0.9), at: [0, y0 + 0.13, fz + 0.002], in: sp, axis: [0, 0, 1])
     }
 
-    /// 바닥 앰프 받침 (윗면이 좁을 때)
-    private func buildAmp(floor a: (SIMD3<Float>, SIMD3<Float>)) {
-        let st = Entity()
-        let pb = base.convert(position: a.0, from: root)
-        st.position = SIMD3<Float>(pb.x, 0, pb.z)
-        let fb = base.convert(direction: a.1, from: root)
-        st.orientation = simd_quatf(angle: atan2(fb.x, fb.z), axis: [0, 1, 0])
-        floorNode.addChild(st)
-        ampStand = st
-        box([0.5, 0.05, 0.44], { .tex("walnut", Self.walnut * 1.2, $0, 0.6) }, at: [0, 0.055, 0], in: st, tile: 0.6)
-        for (sx, sz) in [(Float(-1), Float(-1)), (1, -1), (-1, 1), (1, 1)] {
-            _ = cyl(0.03, 0.018, .metal(SIMD3<Float>(0.6, 0.6, 0.62), 0.3), at: [sx * 0.21, 0.015, sz * 0.18], in: st)
-        }
-        let a2 = Entity()
-        a2.position = [0, 0.08, 0]
-        st.addChild(a2)
-        buildAmpBody(in: a2, scale: 1)
+    /// 앰프 (따로 옮길 수 있는 기기 하나)
+    private func buildAmp() {
+        amp.position = ampAt0
+        base.addChild(amp)
+        buildAmpBody(in: amp, scale: 1)
+        addUnit(amp, half: SIMD2<Float>(0.215, 0.19))
     }
 
     /// 프리메인 앰프: 은빛 앞판, 호박색으로 빛나는 VU 미터 둘(바늘이 소리에 맞춰 출렁), 큰 볼륨 손잡이, 작은 손잡이들, 전원 불

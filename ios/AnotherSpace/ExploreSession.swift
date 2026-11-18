@@ -49,7 +49,7 @@ struct ExploreView: View {
         })
         // 음악감상실 통째로 옮기기 막대 (랙은 손가락으로 직접 만져야 함 — 끌기·탭은 받지 않음)
         .simultaneousGesture(DragGesture().targetedToEntity(where: .has(LPMoveTag.self)).onChanged { v in
-            s.dragLPMove(to: v.convert(v.location3D, from: .local, to: .scene))
+            s.dragLPMove(v.entity, to: v.convert(v.location3D, from: .local, to: .scene))
         }.onEnded { _ in
             s.dragLPMoveEnd()
         })
@@ -212,7 +212,8 @@ private struct LPBack: View {
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .leading), count: two ? 2 : 1),
                           alignment: .leading, spacing: two ? 5 : 8) {
-                    ForEach(s.lpTracks.indices, id: \.self) { i in row(i, small: two) }
+                    // 값으로 그림 (목록이 줄어드는 순간 옛 번호로 배열을 읽어 앱이 죽지 않게)
+                    ForEach(Array(s.lpTracks.enumerated()), id: \.offset) { i, name in row(i, name, small: two) }
                 }
             }
             Spacer(minLength: 0)
@@ -225,8 +226,8 @@ private struct LPBack: View {
         .overlay(alignment: .topTrailing) { LPFlipButton(s: s) }
     }
 
-    private func row(_ i: Int, small: Bool) -> some View {
-        let parts = s.lpTracks[i].split(separator: "\t", maxSplits: 1).map(String.init)
+    private func row(_ i: Int, _ name: String, small: Bool) -> some View {
+        let parts = name.split(separator: "\t", maxSplits: 1).map(String.init)
         let on = s.lpNow == i
         return HStack(spacing: 8) {
             if on {
@@ -2107,18 +2108,14 @@ final class ExploreSession {
                 let rooms: Set<Int> = [current]
                 let allowVirtual = t - (listenSince?.at ?? t) > 6
                 let hs = f.toSaved(head)
-                // 손으로 옮겨 둔 자리가 있으면 그 자리 (방 안일 때만), 없으면 찾음
-                var saved: ListeningRoom.Plan? = nil
-                if let a = UserDefaults.standard.array(forKey: lpPlanKey(current)) as? [Float], let p = ListeningRoom.Plan.unpack(a, floorY: L.floorY),
-                   L.at(x: p.top.x, z: p.top.z).room == current {
-                    saved = p
-                }
-                if let p = saved ?? ListeningRoom.plan(L: L, room: current, height: { v.heightAt($0) },
+                if let p = ListeningRoom.plan(L: L, room: current, height: { v.heightAt($0) },
                                                        free: { [unowned self] q, r in self.catFree(q, L, rooms, r: r, wallR: 0.02) },
                                                        head: hs, allowVirtual: allowVirtual) {
                     let m = ListeningRoom(plan: p, look: rm.lookMode, tint: worlds[current]?.tint ?? SIMD3<Float>(1, 1, 1), roomId: current,
                                           floorY: L.floorY, ground: { [weak v] q in L.floorY + (v?.heightAt(L.plane(q.x, q.z)) ?? 0) })
                     spaceRoot.addChild(m.root)
+                    // 손으로 옮겨 둔 기기 자리 (공간·방마다 저장)
+                    if let a = UserDefaults.standard.array(forKey: lpUnitsKey(current)) as? [Float] { m.applyUnitPoses(a) }
                     if furnHidden { m.root.isEnabled = false; furnHiddenList.append(m.root) }
                     listen = m
                     lpLook = rm.lookMode
@@ -2191,17 +2188,18 @@ final class ExploreSession {
     func lpPrev() { lastUITap = t; listen?.prev() }
     func lpEject() { lastUITap = t; listen?.eject() }
     func lpFlip() { lastUITap = t; listen?.flip() }
-    private func lpPlanKey(_ room: Int) -> String { "music.plan.\(spaceId).\(room)" }
-    /// 감상실 통째로 옮기기 (막대를 끄는 손 자리)
-    func dragLPMove(to p: SIMD3<Float>) {
+    private func lpUnitsKey(_ room: Int) -> String { "music.units.\(spaceId).\(room)" }
+    /// 감상실 기기 하나 옮기기 (그 기기 막대를 끄는 손 자리)
+    func dragLPMove(_ e: Entity, to p: SIMD3<Float>) {
         lastUITap = t
-        guard let m = listen, let f = fit else { return }
-        m.moveDrag(to: f.toSaved(p), head: f.toSaved(head))
+        guard let m = listen, let f = fit, let tag = e.components[LPMoveTag.self] else { return }
+        m.moveDrag(unit: tag.unit, to: f.toSaved(p), head: f.toSaved(head))
     }
     func dragLPMoveEnd() {
         lastUITap = t
-        guard let m = listen, let L = layout, let p = m.moveEnd() else { return }
-        UserDefaults.standard.set(p.pack(floorY: L.floorY), forKey: lpPlanKey(m.roomId))
+        guard let m = listen else { return }
+        m.moveEnd()
+        UserDefaults.standard.set(m.unitPoses(), forKey: lpUnitsKey(m.roomId))
     }
 
     /// 표지 창(꺼낸 슬리브 앞면)·재생 막대(내 왼쪽 옆 — 고개를 크게 돌리면 천천히 따라옴)
