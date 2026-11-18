@@ -14,7 +14,7 @@ struct AnotherSpaceApp: App {
         WindowGroup(id: "inspector", for: String.self) { _ in
             ShapeInspector()
         }
-        .defaultSize(width: 720, height: 760)
+        .defaultSize(width: 800, height: 760)          // 방 세계 칩(장소 10개)이 한 줄에
         .defaultWindowPlacement { _, context in
             if let main = context.windows.first(where: { $0.id == "main" }) {
                 return WindowPlacement(.trailing(main))

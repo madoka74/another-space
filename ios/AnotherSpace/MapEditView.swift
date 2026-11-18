@@ -604,7 +604,7 @@ struct MapEditView: View {
             }
         }
         .padding(30)
-        .frame(width: 720)
+        .frame(width: 780)
         .onAppear {
             // 시트를 열자마자 지금 세계로 모든 방을 맞춤
             m.change { $0.setAll(place: r.place, weather: r.weather, time: r.time, look: r.lookMode.rawValue) }

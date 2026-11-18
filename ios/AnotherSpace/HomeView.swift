@@ -153,7 +153,7 @@ private struct ThemeSheet: View {
             }
         }
         .padding(30)
-        .frame(width: 720)
+        .frame(width: 780)                  // 장소 칩 64×10 + 사이 8×9 = 712, 좌우 여백 30씩
         .onAppear {
             let sp = SpaceStore.list().first { $0.id == target.space }
             room = sp?.room(target.room)

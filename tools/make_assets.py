@@ -2287,7 +2287,7 @@ def lp_sfx():
     # 바늘 내려앉음: 낮은 '툭' + 처음 홈의 지글거림 1초
     n = int(SR * 1.4)
     t = _t(1.4)
-    thump = np.sin(2 * np.pi * 70 * t) * np.exp(-t * 38) * 0.9
+    thump = np.sin(2 * np.pi * 70 * t) * np.exp(-t * 38) * 0.25        # 낮은 '툭'은 작게 (저음이 크게 울리지 않게)
     buf = thump.copy()
     for _ in range(46):
         at = r.uniform(0.02, 1.3)
@@ -2324,8 +2324,16 @@ def lp_sfx():
         _place(buf, k - _lowpass(k, 1200), 0.4 + rev * 1.8)
     h = r.standard_normal(n)
     h = (_lowpass(h, 9000) - _lowpass(h, 3000)) * 0.02
-    rumble = _lowpass(r.standard_normal(n), 40) * 0.15
-    save_wav('lp_crackle', buf + h + rumble, -20, loop=True)
+    x = buf + h
+    x = x - _lowpass(x, 300)                    # 낮은 소리(웅웅거림)는 빼고 지글거림만
+    save_wav('lp_crackle', x, -24, loop=True)
+    # 판이 종이(속지)에서 미끄러져 나오고 들어가는 소리: 아주 가는 스침
+    n = int(SR * 0.9)
+    t = _t(0.9)
+    x = r.standard_normal(n)
+    x = _lowpass(x, 7000) - _lowpass(x, 1800)
+    env = smooth(0, 0.15, t) * smooth(0.9, 0.55, t) * (0.8 + 0.2 * np.sin(t * 2 * np.pi * 5))
+    save_wav('lp_slide', x * env, -18)
 
 
 def scan_grid():

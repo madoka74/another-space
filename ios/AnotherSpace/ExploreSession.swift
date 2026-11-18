@@ -26,6 +26,7 @@ struct ExploreView: View {
             if let fp = attachments.entity(for: "furn") { s.attachFurn(fp) }
             if let b = attachments.entity(for: "lpbar") { s.attachLPBar(b) }
             if let c = attachments.entity(for: "lpcover") { s.attachLPCover(c) }
+            if let c = attachments.entity(for: "lpback") { s.attachLPBack(c) }
             s.updateSub = content.subscribe(to: SceneEvents.Update.self) { e in s.tick(Float(e.deltaTime)) }
         } attachments: {
             Attachment(id: "hud") { ExploreHud(s: s) }
@@ -35,6 +36,7 @@ struct ExploreView: View {
             Attachment(id: "furn") { FurnPanel(s: s) }
             Attachment(id: "lpbar") { LPBar(s: s) }
             Attachment(id: "lpcover") { LPCover(s: s) }
+            Attachment(id: "lpback") { LPBack(s: s) }
         }
         // 탭은 손짓 하나에 한 번씩만 받고(시스템 탭·손 추적 짝짓기), 싱글·더블은 앱이 가름: 두 번째 탭이 0.45초 안에 오면 더블탭, 안 오면 그때 싱글탭.
         // 보는 곳 어디든 받도록 머리 둘레에 보이지 않는 '탭 받는 상자'를 둠. 열쇠·그림 버튼은 바로 처리
@@ -45,11 +47,11 @@ struct ExploreView: View {
         .simultaneousGesture(DragGesture().targetedToEntity(where: .has(GrabTag.self)).onChanged { v in
             s.dragPanel(v.entity, to: v.convert(v.location3D, from: .local, to: .scene))
         })
-        // 음악감상실 LP 랙: 등을 잡고 좌우로 끌면 넘김
-        .simultaneousGesture(DragGesture().targetedToEntity(where: .has(LPRackTag.self)).onChanged { v in
-            s.dragRack(to: v.convert(v.location3D, from: .local, to: .scene))
+        // 음악감상실 통째로 옮기기 막대 (랙은 손가락으로 직접 만져야 함 — 끌기·탭은 받지 않음)
+        .simultaneousGesture(DragGesture().targetedToEntity(where: .has(LPMoveTag.self)).onChanged { v in
+            s.dragLPMove(to: v.convert(v.location3D, from: .local, to: .scene))
         }.onEnded { _ in
-            s.dragRackEnd()
+            s.dragLPMoveEnd()
         })
         // 장난감(털실 공·막대·싱잉볼 말렛)은 손을 뻗어 직접 쥐어야 잡힘 — 손 추적으로 (ExploreSession.handGrabTick). 멀리서 집기 손짓으로는 안 잡힘
         // 가구 맞추기: 상자를 집어 끌면 옮김, 두 손으로 집어 벌리거나 좁히면 크기를 바꿈
@@ -127,26 +129,21 @@ private struct ExploreHud: View {
     }
 }
 
-/// 음악감상실 재생 막대: 판을 얹으면 내 왼쪽 옆을 따라다님 (이전·재생/정지·다음·꺼내기)
+/// 음악감상실 재생 막대: 판을 얹으면 내 둘레를 따라다님 (가로 — 이전·재생/정지·다음 | 꺼내기). 아래 막대로 옮긴 자리를 지킴
 private struct LPBar: View {
     let s: ExploreSession
 
     var body: some View {
-        VStack(spacing: 12) {
-            VStack(spacing: 2) {
-                Text(s.lpTrack).font(.caption.weight(.semibold)).monospacedDigit()
-                Text(s.lpTitle).font(.caption2).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
-            }
-            .frame(width: 84)
+        HStack(spacing: 14) {
             btn("backward.end.fill") { s.lpPrev() }
             btn(s.lpPlaying ? "stop.fill" : "play.fill") { s.lpToggle() }
             btn("forward.end.fill") { s.lpNext() }
-            Divider().frame(width: 44)
+            Divider().frame(height: 48)
             btn("eject.fill") { s.lpEject() }
         }
-        .padding(.vertical, 18)
-        .padding(.horizontal, 10)
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 36))
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+        .glassBackgroundEffect(in: Capsule())
         .transaction { $0.animation = nil }
         .simultaneousGesture(TapGesture().onEnded { s.lpTouched() })
     }
@@ -155,13 +152,31 @@ private struct LPBar: View {
         Button {
             f()
         } label: {
-            Image(systemName: name).font(.title2).frame(width: 54, height: 54)
+            Image(systemName: name).font(.system(size: 30, weight: .semibold)).frame(width: 74, height: 74)
         }
         .buttonBorderShape(.circle)
     }
 }
 
-/// 꺼낸 LP 슬리브의 앞면: Apple Music 앨범 그림 (방이 어두워지면 같이 어둡게)
+/// 뒤집기 단추 (자켓 오른쪽 위): 앞 표지 ↔ 뒷면 곡 목록
+private struct LPFlipButton: View {
+    let s: ExploreSession
+    var body: some View {
+        Button {
+            s.lpFlip()
+        } label: {
+            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 34, weight: .semibold)).frame(width: 76, height: 76)
+        }
+        .buttonBorderShape(.circle)
+        .glassBackgroundEffect(in: Circle())
+        .padding(18)
+        .opacity(s.lpCanFlip ? 1 : 0)
+        .allowsHitTesting(s.lpCanFlip)
+        .simultaneousGesture(TapGesture().onEnded { s.lpTouched() })
+    }
+}
+
+/// 꺼낸 LP 자켓 앞면: Apple Music 앨범 그림 (방이 어두워지면 같이 어둡게) + 오른쪽 위 뒤집기 단추
 private struct LPCover: View {
     let s: ExploreSession
 
@@ -178,6 +193,52 @@ private struct LPCover: View {
         .contrast(s.lpLook == .line ? 1.5 : 1)
         .brightness(-s.lpDim)
         .allowsHitTesting(false)
+        .overlay(alignment: .topTrailing) { LPFlipButton(s: s) }
+    }
+}
+
+/// LP 자켓 뒷면: 앨범·아티스트와 곡 목록 (지금 재생 중인 곡에 표시) + 오른쪽 위 뒤집기 단추
+private struct LPBack: View {
+    let s: ExploreSession
+
+    var body: some View {
+        let two = s.lpTracks.count > 14
+        VStack(alignment: .leading, spacing: 10) {
+            Text(s.lpAlbumTitle).font(.system(size: 30, weight: .bold)).lineLimit(1).padding(.trailing, 90)
+            Text(s.lpArtist).font(.system(size: 22)).foregroundStyle(.secondary).lineLimit(1).padding(.trailing, 90)
+            Divider().padding(.vertical, 4)
+            if s.lpTracks.isEmpty {
+                Text("곡 목록을 읽는 중…").font(.system(size: 20)).foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .leading), count: two ? 2 : 1),
+                          alignment: .leading, spacing: two ? 5 : 8) {
+                    ForEach(s.lpTracks.indices, id: \.self) { i in row(i, small: two) }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(36)
+        .frame(width: 640, height: 640, alignment: .topLeading)
+        .background(Color(white: 0.1).opacity(0.94))
+        .saturation(s.lpLook == .color ? 1 : 0)
+        .brightness(-s.lpDim * 0.6)
+        .overlay(alignment: .topTrailing) { LPFlipButton(s: s) }
+    }
+
+    private func row(_ i: Int, small: Bool) -> some View {
+        let parts = s.lpTracks[i].split(separator: "\t", maxSplits: 1).map(String.init)
+        let on = s.lpNow == i
+        return HStack(spacing: 8) {
+            if on {
+                Image(systemName: "speaker.wave.2.fill").font(.system(size: small ? 13 : 16)).foregroundStyle(Color.accentColor).frame(width: 22)
+            } else {
+                Text("\(i + 1)").font(.system(size: small ? 13 : 16).monospacedDigit()).foregroundStyle(.secondary).frame(width: 22, alignment: .trailing)
+            }
+            Text(parts.first ?? "").font(.system(size: small ? 14 : 18, weight: on ? .bold : .regular)).lineLimit(1)
+            Spacer(minLength: 4)
+            if parts.count > 1 { Text(parts[1]).font(.system(size: small ? 12 : 15).monospacedDigit()).foregroundStyle(.secondary) }
+        }
+        .foregroundStyle(on ? Color.accentColor : Color.primary)
     }
 }
 
@@ -309,7 +370,7 @@ private struct ThemePanel: View {
             // (테마 판에는 진행 막대를 넣지 않음 — 판 크기가 바뀌어 보기 안 좋음. 닫기는 오른쪽 위 X)
         }
         .padding(24)
-        .frame(width: 652)                              // 칩 60×9 + 사이 8×8 = 604, 좌우 여백 24씩
+        .frame(width: 720)                              // 장소 칩 60×10 + 사이 8×9 = 672, 좌우 여백 24씩 (장소가 늘면 ThemePicker 가 칩을 줄임)
         .glassBackgroundEffect()
         .transaction { $0.animation = nil }
         .simultaneousGesture(TapGesture().onEnded { s.uiTouched() })
@@ -532,6 +593,11 @@ final class ExploreSession {
     @ObservationIgnored private var listenSince: (room: Int, at: Float)?
     @ObservationIgnored private var lpBarE: Entity?
     @ObservationIgnored private var lpCoverE: Entity?
+    @ObservationIgnored private var lpBackE: Entity?
+    @ObservationIgnored private var lpBackW: Float = 0
+    /// 재생 막대 자리 (내 왼쪽 = x, 위 = y, 앞 = z) — 막대를 끌어 옮기면 바뀜
+    @ObservationIgnored private var lpBarRel = SIMD3<Float>(0.26, -0.24, 0.45)
+    @ObservationIgnored private var lpBarDragAt: Float = -9
     @ObservationIgnored private var lpCoverW: Float = 0
     @ObservationIgnored private var lpBarYaw: Float?
     @ObservationIgnored private var lpLitAt: Float = -1
@@ -539,10 +605,13 @@ final class ExploreSession {
     @ObservationIgnored private var lpLibState: LPLibrary.State = .idle
     var lpArtwork: Artwork?
     var lpPlaying = false
-    var lpTrack = ""
-    var lpTitle = ""
     var lpDim: Double = 0
     var lpLook: LookMode = .color
+    var lpCanFlip = false
+    var lpTracks: [String] = []
+    var lpNow: Int? = nil
+    var lpAlbumTitle = ""
+    var lpArtist = ""
     @ObservationIgnored private var blankySeats: (room: Int, at: Float, list: [(SIMD2<Float>, SIMD2<Float>, Float)]) = (0, -100, [])
     @ObservationIgnored private var stillT: Float = 0
     @ObservationIgnored private var handPts: [SIMD3<Float>] = []        // 손바닥 가운데 (저장 좌표)
@@ -959,6 +1028,7 @@ final class ExploreSession {
         case "docent": return docentCard
         case "stars": return starCard
         case "furn": return furnPanel
+        case "lpbar": return lpBarE
         default: return nil
         }
     }
@@ -972,6 +1042,14 @@ final class ExploreSession {
         card.position = p - card.orientation.act(SIMD3<Float>(b.center.x, below, 0) * card.scale)
         faceDocent(card)
         if tag.panel == "furn" { furnPin = head }
+        if tag.panel == "lpbar" {
+            // 옮긴 자리를 '내 둘레 어디쯤'으로 기억 (그 뒤엔 그 자리를 지키며 따라다님)
+            let y = lpBarYaw ?? 0
+            let dir = SIMD3<Float>(sin(y), 0, cos(y)), left = SIMD3<Float>(dir.z, 0, -dir.x)
+            let d = card.position - head
+            lpBarRel = SIMD3<Float>(simd_dot(d, left), d.y, simd_dot(d, dir))
+            lpBarDragAt = t
+        }
         if tag.panel == "hud" || tag.panel == "theme" {
             hudPinned = true
             hudUntil = max(hudUntil, t + 6)
@@ -1006,8 +1084,10 @@ final class ExploreSession {
     private func handGrabTick() {
         // LP 슬리브를 플레이어에 내려놓아 손에서 떠났으면 쥔 것을 놓음 (던지지 않고)
         for (k, g) in grabs where g.name == "lpsleeve" && (listen?.heldReleased ?? true) { grabs[k] = nil; lastGrabT = t }
-        guard let hp = hands, hp.state == .running else { releaseAll(); return }
+        guard let hp = hands, hp.state == .running else { releaseAll(); listen?.touch([nil, nil]); return }
         let pred = hp.handAnchors(at: CACurrentMediaTime() + 0.022)
+        var tips: [SIMD3<Float>?] = [nil, nil]                 // 검지 끝 (음악감상실 랙을 손가락으로 만짐)
+        defer { if let m = listen, let f = fit { m.touch(tips.map { tp in tp.map { f.toSaved($0) } }) } }
         for (k, a) in [pred.leftHand, pred.rightHand].enumerated() {
             guard let a, a.isTracked, let sk = a.handSkeleton else {
                 // 손이 안 보이면 잠깐(0.25초)은 쥔 채로 두고, 그 뒤엔 그 자리에 놓음
@@ -1023,6 +1103,7 @@ final class ExploreSession {
             let fist = simd_distance(md, palm) < 0.055 && simd_distance(ix, palm) < 0.065
             // 쥠/폄 사이에 틈(히스테리시스): 쥘 땐 2cm 안, 펼 땐 4cm 넘게 — 쥔 손가락이 조금 흔들려도 떨어뜨리지 않게
             let shut = handShut[k] ? (pinch < 0.04 || fist) : (pinch < 0.02 || fist)
+            if !shut && grabs[k] == nil && pinch > 0.035 { tips[k] = ix }
             if var g = grabs[k] {
                 if shut {
                     g.openN = 0
@@ -2026,11 +2107,17 @@ final class ExploreSession {
                 let rooms: Set<Int> = [current]
                 let allowVirtual = t - (listenSince?.at ?? t) > 6
                 let hs = f.toSaved(head)
-                if let p = ListeningRoom.plan(L: L, room: current, height: { v.heightAt($0) },
-                                              free: { [unowned self] q, r in self.catFree(q, L, rooms, r: r, wallR: 0.02) },
-                                              head: hs, allowVirtual: allowVirtual) {
+                // 손으로 옮겨 둔 자리가 있으면 그 자리 (방 안일 때만), 없으면 찾음
+                var saved: ListeningRoom.Plan? = nil
+                if let a = UserDefaults.standard.array(forKey: lpPlanKey(current)) as? [Float], let p = ListeningRoom.Plan.unpack(a, floorY: L.floorY),
+                   L.at(x: p.top.x, z: p.top.z).room == current {
+                    saved = p
+                }
+                if let p = saved ?? ListeningRoom.plan(L: L, room: current, height: { v.heightAt($0) },
+                                                       free: { [unowned self] q, r in self.catFree(q, L, rooms, r: r, wallR: 0.02) },
+                                                       head: hs, allowVirtual: allowVirtual) {
                     let m = ListeningRoom(plan: p, look: rm.lookMode, tint: worlds[current]?.tint ?? SIMD3<Float>(1, 1, 1), roomId: current,
-                                          ground: { [weak v] q in L.floorY + (v?.heightAt(L.plane(q.x, q.z)) ?? 0) })
+                                          floorY: L.floorY, ground: { [weak v] q in L.floorY + (v?.heightAt(L.plane(q.x, q.z)) ?? 0) })
                     spaceRoot.addChild(m.root)
                     if furnHidden { m.root.isEnabled = false; furnHiddenList.append(m.root) }
                     listen = m
@@ -2066,6 +2153,7 @@ final class ExploreSession {
     private func removeListen() {
         guard let m = listen else { return }
         if let c = lpCoverE { c.isEnabled = false; root.addChild(c) }
+        if let c = lpBackE { c.isEnabled = false; root.addChild(c) }
         m.remove()
         if let w = worlds[m.roomId], w.setLight(1) { vox?.remat(room: m.roomId) }
         listen = nil
@@ -2076,6 +2164,13 @@ final class ExploreSession {
 
     func attachLPBar(_ e: Entity) {
         lpBarE = e
+        e.isEnabled = false
+        root.addChild(e)
+        makeBar("lpbar")
+    }
+
+    func attachLPBack(_ e: Entity) {
+        lpBackE = e
         e.isEnabled = false
         root.addChild(e)
     }
@@ -2095,40 +2190,59 @@ final class ExploreSession {
     func lpNext() { lastUITap = t; listen?.next() }
     func lpPrev() { lastUITap = t; listen?.prev() }
     func lpEject() { lastUITap = t; listen?.eject() }
-    func dragRack(to p: SIMD3<Float>) { lastUITap = t; listen?.drag(scene: p) }
-    func dragRackEnd() { listen?.dragEnd() }
+    func lpFlip() { lastUITap = t; listen?.flip() }
+    private func lpPlanKey(_ room: Int) -> String { "music.plan.\(spaceId).\(room)" }
+    /// 감상실 통째로 옮기기 (막대를 끄는 손 자리)
+    func dragLPMove(to p: SIMD3<Float>) {
+        lastUITap = t
+        guard let m = listen, let f = fit else { return }
+        m.moveDrag(to: f.toSaved(p), head: f.toSaved(head))
+    }
+    func dragLPMoveEnd() {
+        lastUITap = t
+        guard let m = listen, let L = layout, let p = m.moveEnd() else { return }
+        UserDefaults.standard.set(p.pack(floorY: L.floorY), forKey: lpPlanKey(m.roomId))
+    }
 
     /// 표지 창(꺼낸 슬리브 앞면)·재생 막대(내 왼쪽 옆 — 고개를 크게 돌리면 천천히 따라옴)
     private func lpUI(_ m: ListeningRoom?, _ dt: Float) {
-        // 표지
+        // 표지·뒷면(곡 목록) 창: 슬리브 앞뒤에 붙임
         let showCover = m != nil && m!.sleeve.isEnabled && m!.album != nil && !furnMode
         let aid = showCover ? m?.album?.id : nil
         if aid != lpArtId {
             lpArtId = aid
             lpArtwork = showCover ? m?.album?.album.artwork : nil
+            lpAlbumTitle = m?.album?.title ?? ""
+            lpArtist = m?.album?.artist ?? ""
         }
-        if let c = lpCoverE {
-            if showCover, let m {
-                if c.parent !== m.coverHost { m.coverHost.addChild(c); c.transform = Transform() }
-                if lpCoverW < 0.01 {
+        func stick(_ c: Entity?, _ host: Entity?, _ w: inout Float) {
+            guard let c else { return }
+            if showCover, let host {
+                if c.parent !== host { host.addChild(c); c.transform = Transform() }
+                if w < 0.01 {
                     let b = c.visualBounds(relativeTo: c)
-                    if b.extents.x > 0.01 { lpCoverW = b.extents.x }
+                    if b.extents.x > 0.01 { w = b.extents.x }
                 }
-                c.scale = SIMD3<Float>(repeating: lpCoverW > 0.01 ? 0.305 / lpCoverW : 0.0001)
+                c.scale = SIMD3<Float>(repeating: w > 0.01 ? 0.305 / w : 0.0001)
                 if !c.isEnabled { c.isEnabled = true }
             } else if c.isEnabled {
                 c.isEnabled = false
             }
         }
+        stick(lpCoverE, m?.coverHost, &lpCoverW)
+        stick(lpBackE, m?.backHost, &lpBackW)
+        let cf = showCover && (m?.canFlip ?? false)
+        if lpCanFlip != cf { lpCanFlip = cf }
+        let names = showCover ? (m?.trackList.map { t in t.1 > 0 ? "\(t.0)\t\(Int(t.1) / 60):\(String(format: "%02d", Int(t.1) % 60))" : t.0 } ?? []) : []
+        if names != lpTracks { lpTracks = names }
+        let now = m?.nowTrack
+        if lpNow != now { lpNow = now }
         let dim = Double(1 - (m?.level ?? 1)) * 0.55
         if abs(lpDim - dim) > 0.03 { lpDim = dim }
-        // 재생 막대
+        // 재생 막대: 판이 얹혀 있는 동안 내 둘레 정한 자리(처음엔 왼쪽 앞 아래, 막대로 옮기면 그 자리)를 지키며 따라다님
         let barOn = m != nil && m!.recordSet && current == m!.roomId && !furnMode
         let pl = m?.playing ?? false
         if lpPlaying != pl { lpPlaying = pl }
-        let tr = m?.trackText ?? "", ti = m?.trackTitle ?? ""
-        if lpTrack != tr { lpTrack = tr }
-        if lpTitle != ti { lpTitle = ti }
         guard let b = lpBarE else { return }
         guard barOn else {
             if b.isEnabled { b.isEnabled = false }
@@ -2145,9 +2259,10 @@ final class ExploreSession {
         // 고개를 조금 돌리는 동안은 가만히 (누르려던 단추가 달아나지 않게), 크게 돌리면 따라옴
         y += dy * min(1, dt * (abs(dy) > 0.6 ? 3.0 : (abs(dy) > 0.3 ? 0.8 : 0)))
         lpBarYaw = y
+        guard t - lpBarDragAt > 0.3 else { return }                // 막대로 옮기는 중엔 손을 따름
         let dir = SIMD3<Float>(sin(y), 0, cos(y))
         let left = SIMD3<Float>(dir.z, 0, -dir.x)
-        let goal = head + dir * 0.36 + left * 0.3 + SIMD3<Float>(0, -0.16, 0)
+        let goal = head + left * lpBarRel.x + SIMD3<Float>(0, lpBarRel.y, 0) + dir * lpBarRel.z
         if !b.isEnabled {
             b.isEnabled = true
             b.position = goal
@@ -3471,14 +3586,8 @@ final class ExploreSession {
                 openDocent(c.name)
                 return
             }
-            if c.name.hasPrefix("lpspine-"), let k = Int(c.name.dropFirst(8)) {
-                pendingTap = nil
-                if listen?.justDragged != true { listen?.tapSpine(k) }
-                return
-            }
-            if c.name == "lpsleeve" {
-                pendingTap = nil
-                listen?.tapSleeve()
+            if c.components[LPMoveTag.self] != nil {
+                pendingTap = nil                      // 옮기기 막대를 누른 손짓은 메뉴판을 띄우지 않음
                 return
             }
             cur = c.parent
