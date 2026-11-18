@@ -1537,8 +1537,8 @@ final class RoomWorld {
     /// 방 조명 밝기 (1 = 시간·날씨 그대로). 음악감상실에서 재생 전엔 조금, 재생 중엔 더 어둡게 (ExploreSession 이 ListeningRoom 에서 받아 입힘)
     private(set) var light: Float = 1
     /// 매입 조명: 빛나는 원판(재질 색), 바닥 빛 웅덩이(재질·투명도)
-    private var lamps: [(ModelEntity, SIMD3<Float>)] = []
-    private var pools: [(ModelEntity, UnlitMaterial, Float, MaterialParameters.Texture)] = []
+    private var ceilLamps: [(ModelEntity, SIMD3<Float>)] = []
+    private var ceilPools: [(ModelEntity, UnlitMaterial, Float, MaterialParameters.Texture)] = []
 
     /// 밝기를 곱한 색 (어두워도 바닥·벽·가구를 알아볼 만큼은 — 걸어 다니는 실제 공간이므로)
     private func lit(_ c: SIMD3<Float>) -> SIMD3<Float> {
@@ -1556,8 +1556,8 @@ final class RoomWorld {
         light = k
         Tex.with(look) {
             for (e, tex, base, _) in tinted { e.model?.materials = [Tex.unlit(tex, tint: lit(base))] }
-            for (e, c) in lamps { e.model?.materials = [ink(c * (0.45 + 0.55 * k))] }
-            for (e, m0, op, mp) in pools {
+            for (e, c) in ceilLamps { e.model?.materials = [ink(c * (0.45 + 0.55 * k))] }
+            for (e, m0, op, mp) in ceilPools {
                 var m = m0
                 m.blending = .transparent(opacity: .init(scale: op * (0.35 + 0.65 * k), texture: mp))
                 e.model?.materials = [m]
@@ -1588,7 +1588,7 @@ final class RoomWorld {
                     let lamp = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.04), materials: [ink(warm)])
                     lamp.position = SIMD3<Float>(w.x, y - 0.004, w.y)
                     local.addChild(lamp)
-                    lamps.append((lamp, warm))
+                    ceilLamps.append((lamp, warm))
                     // 바닥 빛 웅덩이 (바닥 무늬 위 1cm — 가구가 있으면 가구에 가려짐)
                     if look != .line, let tx = poolTex, let mk = poolMask {
                         var m = UnlitMaterial(color: Tex.color(warm))
@@ -1602,7 +1602,7 @@ final class RoomWorld {
                         pe.position = SIMD3<Float>(w.x, floorY + 0.012, w.y)
                         layer(pe, 26)
                         local.addChild(pe)
-                        pools.append((pe, m, op, mp))
+                        ceilPools.append((pe, m, op, mp))
                     }
                 }
             }
