@@ -476,6 +476,12 @@ final class ListeningRoom {
     private var playOnTouch = false
     private var ledOn: ModelEntity?
     private var strobeLight: ModelEntity?
+    private var ghost: ModelEntity?
+    /// 쥔 자켓이 플레이어 위 (지금 놓으면 얹힘)
+    private var overPlayer: Bool {
+        let d = sleeve.position - spindleB
+        return simd_length(SIMD2<Float>(d.x, d.z)) < 0.17 && d.y > -0.04 && d.y < 0.3
+    }
     private var sheen: Entity?
 
     // 랙
@@ -966,8 +972,18 @@ final class ListeningRoom {
     }
 
     func applyUnitPoses(_ a: [Float]) {
-        guard a.count >= 2, a[0] == 2, Int(a[1]) == units.count, a.count == 2 + units.count * 4 else { return }
-        for (k, e) in units.enumerated() {
+        guard a.count >= 2, a[0] == 2 else { return }
+        let n = Int(a[1])
+        guard n >= 3, a.count == 2 + n * 4 else { return }
+        // 저장한 스피커가 지금 찾은 것보다 많으면 (그때는 자리가 있었음) 저장한 자리에 더 만듦 — 개수가 달라 저장 자리를 버리던 것
+        while units.count < n {
+            let i = 2 + units.count * 4
+            Tex.with(look) {
+                buildSpeaker(at: SIMD3<Float>(a[i], floorY, a[i + 2]), facing: SIMD3<Float>(sin(a[i + 3]), 0, cos(a[i + 3])))
+                addMoveBar(units.count - 1)
+            }
+        }
+        for (k, e) in units.enumerated() where k < n {
             let i = 2 + k * 4
             e.setPosition(SIMD3<Float>(a[i], floorY + a[i + 1], a[i + 2]), relativeTo: root)
             e.setOrientation(simd_quatf(angle: a[i + 3], axis: [0, 1, 0]), relativeTo: root)
@@ -1066,16 +1082,32 @@ final class ListeningRoom {
         tt.addChild(cl)
         box([0.006, 0.026, 0.006], { .metal(SIMD3<Float>(0.75, 0.75, 0.77) * $0, 0.3) }, at: [0, 0.013, 0], in: cl)
         cueLever = cl
-        // 앞 왼쪽: 시작·정지 단추 (켜지면 불빛), 33/45 단추, 오른쪽 앞: 속도 미세 조절
-        box([0.05, 0.01, 0.03], { .metal(SIMD3<Float>(0.7, 0.7, 0.72) * $0, 0.3) }, at: [-W / 2 + 0.045, 0.09, D / 2 - 0.035], in: tt)
-        for x in [Float(-W / 2 + 0.1), -W / 2 + 0.128] {
-            box([0.022, 0.006, 0.016], { .metal(SIMD3<Float>(0.66, 0.66, 0.68) * $0, 0.3) }, at: [x, 0.088, D / 2 - 0.022], in: tt)
+        // 앞 왼쪽 모서리 (플래터 가장자리에서 3cm 넘게 떨어진 곳): 낮은 시작·정지 단추(누르는 면 가장자리에 켜짐 표시),
+        // 그 옆 둥근 33·45 속도 단추 둘. 오른쪽 앞: 속도 미세 조절 홈과 손잡이
+        box([0.044, 0.004, 0.026], { .metal(SIMD3<Float>(0.62, 0.62, 0.64) * $0, 0.35) }, at: [-W / 2 + 0.035, 0.088, D / 2 - 0.025], in: tt)
+        ledOn = model(MeshResource.generateBox(size: [0.006, 0.0012, 0.0025]), [.glow(SIMD3<Float>(0.04, 0.01, 0.01))],
+                      at: [-W / 2 + 0.035 + 0.014, 0.0907, D / 2 - 0.025 + 0.009], in: tt, hull: false)
+        for x in [Float(-0.145), -0.125] {
+            _ = cyl(0.003, 0.0065, .metal(SIMD3<Float>(0.6, 0.6, 0.62), 0.35), at: [x, 0.0875, D / 2 - 0.013], in: tt)
         }
-        ledOn = model(MeshResource.generateSphere(radius: 0.0025), [.glow(SIMD3<Float>(0.2, 0.05, 0.02))], at: [-W / 2 + 0.045, 0.096, D / 2 - 0.018], in: tt, hull: false)
-        box([0.014, 0.004, 0.08], { .solid(SIMD3<Float>(0.03, 0.03, 0.03), $0) }, at: [W / 2 - 0.03, 0.0865, D / 2 - 0.07], in: tt)
-        box([0.016, 0.008, 0.012], { .metal(SIMD3<Float>(0.75, 0.75, 0.77) * $0, 0.3) }, at: [W / 2 - 0.03, 0.09, D / 2 - 0.07], in: tt)
-        // 스트로브 불 (판 테두리를 비추는 작은 빨간 불 — 돌 때만)
-        strobeLight = model(MeshResource.generateSphere(radius: 0.004), [.glow(SIMD3<Float>(0.15, 0.03, 0.02))], at: [sp.x - 0.15, 0.095, sp.z + 0.11], in: tt, hull: false)
+        box([0.012, 0.002, 0.07], { .solid(SIMD3<Float>(0.02, 0.02, 0.02), $0) }, at: [W / 2 - 0.028, 0.0865, D / 2 - 0.07], in: tt)
+        box([0.016, 0.006, 0.01], { .metal(SIMD3<Float>(0.7, 0.7, 0.72) * $0, 0.3) }, at: [W / 2 - 0.028, 0.089, D / 2 - 0.07], in: tt)
+        // 스트로브 등: 플래터 왼쪽 앞 아래 작은 원통 집 — 테두리 점을 비추는 쪽(플래터 쪽)만 렌즈, 돌 때만 붉게
+        let sa: Float = 2.5                                         // 스핀들에서 본 방향 (왼쪽 앞)
+        let sd = SIMD3<Float>(cos(sa), 0, sin(sa))
+        let lampAt = SIMD3<Float>(sp.x, 0.093, sp.z) + sd * 0.163
+        let housing = cyl(0.012, 0.008, .solid(SIMD3<Float>(0.05, 0.05, 0.05), 0.8), at: lampAt, in: tt)
+        _ = housing
+        let lens = model(MeshResource.generateCylinder(height: 0.001, radius: 0.004), [.glow(SIMD3<Float>(0.04, 0.01, 0.01))],
+                         at: lampAt - sd * 0.0085 + SIMD3<Float>(0, 0.001, 0), in: tt, hull: false)
+        lens.orientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: -sd)
+        strobeLight = lens
+        // 놓을 자리 미리 보기: 자켓을 쥐고 플레이어 위로 오면 플래터 위에 판 모양이 은은히 떠서 '여기서 놓으면 얹힘'을 알림
+        let gh = ModelEntity(mesh: .generateCylinder(height: 0.002, radius: 0.151), materials: [mat(.clear(SIMD3<Float>(1, 0.95, 0.85), 0.28))])
+        gh.position = SIMD3<Float>(sp.x, Self.recY + 0.002, sp.z)
+        gh.isEnabled = false
+        tt.addChild(gh)
+        ghost = gh
         // 지금 듣는 판 받침 (투명 아크릴): 플레이어 바로 뒤 — 받침 판·기둥·자켓이 얹히는 턱
         let sx = sp.x - 0.02, sz = -D / 2 - 0.014
         let acr: Mat = .clear(SIMD3<Float>(0.85, 0.9, 0.95), 0.22)
@@ -1150,7 +1182,7 @@ final class ListeningRoom {
             let e = pool[k]
             guard i < albums.count, i != sel || phase == .idle else {
                 if e.isEnabled { e.isEnabled = false }
-                poolIdx[k] = i < albums.count ? i : -1
+                poolIdx[k] = -1                 // 다시 보일 때 그 칸 앨범 그림을 새로 입힘 (옛 그림이 남아 옆 앨범 이름으로 보이던 것)
                 continue
             }
             let cx = slotX(i)
@@ -1431,8 +1463,7 @@ final class ListeningRoom {
     /// 손을 폄 (vel: base 기준 빠르기). 플레이어 위면 얹음, 랙 위면 제자리에 꽂음, 아니면 떨어짐
     func release(vel: SIMD3<Float>, spin: SIMD3<Float>) {
         guard phase == .held else { return }
-        let d = sleeve.position - spindleB
-        if simd_length(SIMD2<Float>(d.x, d.z)) < 0.17 && d.y > -0.04 && d.y < 0.3 { setOnPlayer(); return }
+        if overPlayer { setOnPlayer(); return }
         let r = rack.convert(position: sleeve.position, from: base)
         if abs(r.x) < rackIn / 2 + 0.05 && abs(r.z) < Self.rackD / 2 + 0.12 && r.y > Self.rackH - 0.05 && r.y < Self.rackH + 0.45 { putBack(); return }
         fallV = simd_length(vel) > 6 ? simd_normalize(vel) * 6 : vel
@@ -1735,11 +1766,18 @@ final class ListeningRoom {
         if platterAngle < -2 * .pi { platterAngle += 2 * .pi }
         platter.orientation = simd_quatf(angle: platterAngle, axis: [0, 1, 0])
         let on = motor || spin > 0.2
-        if let l = ledOn { l.isEnabled = true; setGlow(l, on ? SIMD3<Float>(1.0, 0.25, 0.1) : SIMD3<Float>(0.2, 0.05, 0.02)) }
-        if let l = strobeLight { setGlow(l, on ? SIMD3<Float>(1.0, 0.18, 0.08) : SIMD3<Float>(0.15, 0.03, 0.02)) }
+        if let l = ledOn { l.isEnabled = true; setGlow(l, on ? SIMD3<Float>(1.0, 0.3, 0.12) : SIMD3<Float>(0.04, 0.01, 0.01)) }
+        if let l = strobeLight { setGlow(l, on ? SIMD3<Float>(1.0, 0.18, 0.08) : SIMD3<Float>(0.04, 0.01, 0.01)) }
+        // 놓을 자리 미리 보기 (자켓을 쥐고 플레이어 위 — 놓으면 얹히는 곳)
+        if let g = ghost {
+            let show = phase == .held && overPlayer
+            if g.isEnabled != show { g.isEnabled = show; if show { Sfx.play("lp_click", in: base, at: spindleB, gain: -30, speed: 1.4) } }
+            if show { g.scale = SIMD3<Float>(repeating: 1 + 0.015 * sin(t * 6)) }
+        }
         tickSpeakers(dt)
         // 밝기: 재생 중이면 더 어둡게 (천천히 — 2초 남짓)
-        let want = armMode == .track ? Self.dimPlay : Self.dimIdle
+        // 판을 플레이어에 얹는 순간 어둡게, 꺼내면 다시 밝게 (재생·정지와는 상관없이)
+        let want = (onPlatter || phase == .setting) && !(phase == .ejecting && !onPlatter) ? Self.dimPlay : Self.dimIdle
         level += (want - level) * min(1, dt * 1.4)
         if abs(level - want) < 0.003 { level = want }
         relight()
