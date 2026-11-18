@@ -850,7 +850,7 @@ final class ListeningRoom {
         for sx: Float in [-1, 1] {
             box([sW, bodyH, D], wood, at: [sx * (nW / 2 + sW / 2), -bodyH / 2, 0], in: base, tile: 0.8)
             box([0.004, bodyH * 0.86, 0.004], { .solid(SIMD3<Float>(0.08, 0.06, 0.05), $0) }, at: [sx * (nW / 2 + sW / 2), -bodyH / 2, D / 2 + 0.002], in: base)
-            box([0.012, 0.1, 0.012], { .metal(SIMD3<Float>(0.75, 0.6, 0.38), 0.3) }, at: [sx * (nW / 2 + sW / 2 - 0.025), -bodyH * 0.45, D / 2 + 0.008], in: base)
+            box([0.012, 0.1, 0.012], { _ in .metal(SIMD3<Float>(0.75, 0.6, 0.38), 0.3) }, at: [sx * (nW / 2 + sW / 2 - 0.025), -bodyH * 0.45, D / 2 + 0.008], in: base)
         }
         box([nW, slab, D], wood, at: [0, -slab / 2, 0], in: base, tile: 0.8)
         box([nW, slab, D], wood, at: [0, -bodyH + slab / 2, 0], in: base, tile: 0.8)
