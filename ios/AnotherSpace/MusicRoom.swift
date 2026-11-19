@@ -1265,7 +1265,7 @@ final class ListeningRoom {
             }
             if !e.isEnabled { e.isEnabled = true }
             // 손가락이 가리킨 앨범은 살짝 솟음 (실제로 판을 고를 때 손끝으로 들어 올려 보듯), 판마다 아주 조금씩 기울고 앞뒤가 달라 책처럼 반듯하지 않게
-            let lift: Float = i == hoverSlot ? 0.016 * hoverAmt : 0
+            let lift: Float = i == hoverSlot ? 0.016 * hoverAmt + liftShow : 0
             let h = UInt32(truncatingIfNeeded: i &* 2654435761)
             let lean = (Float(h % 1000) / 1000 - 0.5) * 0.012
             let dz = (Float((h >> 10) % 1000) / 1000 - 0.5) * 0.006
@@ -1393,20 +1393,54 @@ final class ListeningRoom {
     private var tipX: [Int: Float] = [:]                    // 손마다 다듬은 손가락 x (손 추적 떨림을 걸러 냄)
     private var hoverSlot: Int?                             // 손가락이 가리키는 앨범 (그 등이 살짝 솟음)
     private var hoverAmt: Float = 0
+    private var hoverSince: Float = 0
     private var shownLift: Float = -1
+    /// 들어 올려 꺼내기 (손마다): 솟은 등 윗머리에 손가락을 댄 그때의 앨범·x·y·시각
+    private struct Lift { var slot: Int; var x0: Float; var y0: Float; var t0: Float }
+    private var lifts: [Int: Lift] = [:]
+    private var tipY: [Int: Float] = [:]
+    private var liftShow: Float = 0                         // 손가락을 따라 더 솟은 만큼 (꺼내기 전)
+    private var liftCool: Float = 0
 
     /// 검지 끝 (두 손, 저장 좌표 — 손을 쥐고 있으면 nil).
     /// - 등 앞 5cm 안으로 가져가면 가리킨 앨범이 1.6cm 솟음 (칸 경계를 6mm 넘게 벗어나야 옆 앨범으로 — 떨림에 왔다갔다 하지 않게)
     /// - 등을 누르듯 닿은 채(앞면 4mm 안, 떼는 건 2.2cm 밖으로) 옆으로 2.5cm 넘게 쓸면 넘기기 (손가락과 1:1), 그 전엔 넘기지 않음
     /// - 쓸지 않고 1초 안에 떼면 그 앨범을 꺼냄
+    /// - 솟은 앨범 윗머리(위아래 5cm·1.5cm 안)에 손가락을 0.25초 넘게 둔 뒤, 옆으로 1.8cm 안 벗어나고 1.5초 안에 6cm 넘게 위로 올리면 꺼냄
+    ///   (올리는 동안 그 앨범이 손가락을 따라 조금 더 솟음) — 실제로 판을 손끝으로 들어 올려 꺼내듯
     func touch(_ tips: [SIMD3<Float>?]) {
         let front = (Self.sleeveS - 0.01) / 2
         var near: Float? = nil
+        var show: Float = 0
         for k in tips.indices {
-            guard let tp = tips[k], phase != .setting, phase != .ejecting else { endTouch(k); tipX[k] = nil; continue }
+            guard let tp = tips[k], phase != .setting, phase != .ejecting else { endTouch(k); tipX[k] = nil; tipY[k] = nil; lifts[k] = nil; continue }
             let p = rack.convert(position: tp, from: root)
             let x = tipX[k].map { $0 + (p.x - $0) * 0.45 } ?? p.x
             tipX[k] = x
+            let y = tipY[k].map { $0 + (p.y - $0) * 0.45 } ?? p.y
+            tipY[k] = y
+            // 들어 올려 꺼내기
+            let top = Self.wallT + Self.sleeveS + 0.016                  // 솟은 등 윗머리
+            let zIn = p.z > -Self.rackD / 2 - 0.02 && p.z < front + 0.07
+            if let g = lifts[k] {
+                let rise = y - g.y0
+                if abs(x - g.x0) > 0.018 || !zIn || t - g.t0 > 1.5 || rise < -0.03 || dragging || g.slot != hoverSlot {
+                    lifts[k] = nil
+                } else if rise > 0.06 {
+                    lifts = [:]
+                    touches = [:]                                       // 닿아 있던 손가락을 떼도 탭으로 또 고르지 않게
+                    dragging = false
+                    liftShow = 0
+                    liftCool = t + 0.8
+                    pick(g.slot)
+                    continue
+                } else {
+                    show = max(show, rise)
+                }
+            } else if let h = hoverSlot, h != sel, hoverAmt > 0.95, t - hoverSince > 0.25, t > liftCool, !dragging, zIn,
+                      abs(x - slotX(h)) < Self.spineT / 2 + 0.008, y > top - 0.05, y < top + 0.015 {
+                lifts[k] = Lift(slot: h, x0: x, y0: y, t0: t)
+            }
             let inX = abs(x) < rackIn / 2 + 0.01, inY = p.y > Self.wallT && p.y < Self.wallT + Self.sleeveS + 0.03
             if inX && inY && p.z < front + 0.05 && p.z > front - 0.08 { near = x }
             let was = touches[k] != nil
@@ -1428,6 +1462,7 @@ final class ListeningRoom {
             }
         }
         dragging = touches.values.contains { $0.moved }
+        liftShow = min(0.045, max(0, show) * 0.7)
         // 가리킨 앨범 (넘기는 중엔 없음)
         var hs = hoverSlot
         if dragging || near == nil {
@@ -1441,7 +1476,8 @@ final class ListeningRoom {
                 hs = cur
             }
         }
-        if hs != hoverSlot { hoverSlot = hs; hoverAmt = 0 }
+        if let g = lifts.values.first, !dragging { hs = g.slot }          // 들어 올리는 중엔 손가락이 등 위로 벗어나도 그 앨범
+        if hs != hoverSlot { hoverSlot = hs; hoverAmt = 0; hoverSince = t }
     }
 
     private func slotAt(_ x: Float) -> Int { Int(((x + rackIn / 2 + offset) / Self.spineT).rounded(.down)) }
@@ -1888,7 +1924,7 @@ final class ListeningRoom {
     private func tickRack(_ dt: Float) {
         let ha = hoverSlot == nil ? 0 : min(1, hoverAmt + dt * 6)
         hoverAmt = ha
-        let lift = hoverSlot == nil ? 0 : ha
+        let lift = hoverSlot == nil ? 0 : ha + liftShow * 20
         if abs(lift - shownLift) > 0.01 { shownLift = lift; layoutSpines() }
         guard !dragging else { return }
         if abs(vel) > 0.001 {
