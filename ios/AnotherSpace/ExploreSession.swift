@@ -410,6 +410,7 @@ final class ExploreSession {
     @ObservationIgnored private var realHits: [Int: [UUID: Set<Int>]] = [:]   // 문 → 그물 덩어리마다 막힌 칸
     @ObservationIgnored private var cover: [Int: Float] = [:]       // 문틀 안쪽이 막힌 비율
     @ObservationIgnored private var closeSince: [Int: Float] = [:]  // 닫힘 증거가 시작된 때 (1초 이어지면 닫힘)
+    @ObservationIgnored private var leafHold: [Int: Float] = [:]    // 같은 테마 문: 닫힘 증거가 보이자마자 임시로 닫힌 문을 보이는 끝 시각
     @ObservationIgnored private var doorSeenAt: [Int: Float] = [:]  // 그 문 자리를 그물·평면으로 마지막에 새로 본 때
     @ObservationIgnored private var nearAt: [Int: Float] = [:]      // 그 문 1m 안에 들어온 때
     @ObservationIgnored private var openHold: [Int: Float] = [:]    // 이때까지는 다시 닫힘으로 치지 않음 (방금 문 자리를 지남)
@@ -2098,7 +2099,24 @@ final class ExploreSession {
         let inMusic = ready && introDone && fade > 0.5 && rm?.place == "music"
         if let m = listen {
             let r0 = d.rec.room(m.roomId)
-            if r0?.place != "music" || r0?.lookMode != m.look || (inMusic && m.roomId != current) { removeListen() }
+            if r0?.place != "music" || r0?.lookMode != m.look || (inMusic && m.roomId != current) {
+                // 같은 테마(같은 세계)의 다른 음악감상실로 건너감: 판·바늘·플래터 상태를 넘겨 그 방 기기에서 그대로 이어 감 (음악은 끊지 않음)
+                if inMusic, m.roomId != current, let r0, let rm, r0.place == "music", Self.sameTheme(r0, rm), let h = m.handoff() {
+                    lpHand = (h, current)
+                    removeListen(keepPlaying: true)
+                } else {
+                    removeListen()
+                }
+            }
+        }
+        // 넘겨받을 방이 아닌 곳(음악감상실 아님·다른 테마)으로 가면 넘겨줄 상태를 버리고 음악을 멈춤 (방음된 방 밖)
+        if let hand = lpHand, listen == nil, let rm, ready, fade > 0.5, current != hand.1 {
+            if let r1 = d.rec.room(hand.1), rm.place == "music", Self.sameTheme(r1, rm) {
+                lpHand = (hand.0, current)
+            } else {
+                lpHand = nil
+                ApplicationMusicPlayer.shared.stop()
+            }
         }
         if listen == nil, inMusic, let rm, let v = vox {
             if listenSince?.room != current { listenSince = (current, t); listenTry = 0 }
@@ -2106,18 +2124,32 @@ final class ExploreSession {
             if listenTry <= 0 {
                 listenTry = 2                                       // 가구는 탐험하며 더 보이므로 2초마다 다시 찾음
                 let rooms: Set<Int> = [current]
-                let allowVirtual = t - (listenSince?.at ?? t) > 6
+                // 알맞은 가구 윗면이 없어도 바로 둠 (예전엔 6초 기다린 뒤에야 벽 앞 바닥을 찾아 한참 걸렸음) — 기기마다 손으로 옮길 수 있음
+                let allowVirtual = true
                 let hs = f.toSaved(head)
                 if let p = ListeningRoom.plan(L: L, room: current, height: { v.heightAt($0) },
                                                        free: { [unowned self] q, r in self.catFree(q, L, rooms, r: r, wallR: 0.02) },
                                                        head: hs, allowVirtual: allowVirtual) {
                     let cur = current
+                    let saved = UserDefaults.standard.array(forKey: lpUnitsKey(current)) as? [Float]
                     let m = ListeningRoom(plan: p, look: rm.lookMode, tint: worlds[current]?.tint ?? SIMD3<Float>(1, 1, 1), roomId: current,
                                           floorY: L.floorY, ground: { [weak v] q in L.floorY + (v?.heightAt(L.plane(q.x, q.z)) ?? 0) },
-                                          inRoom: { q in let a = L.at(x: q.x, z: q.z); return a.room == cur && a.wall > 0.03 })
+                                          inRoom: { q in let a = L.at(x: q.x, z: q.z); return a.room == cur && a.wall > 0.03 },
+                                          spot: { q in
+                                              let a = L.at(x: q.x, z: q.z)
+                                              return a.room == cur && a.wall > 0.05 && !Skin.inSwing(L, L.plane(q.x, q.z))
+                                          },
+                                          rackLen: saved.flatMap { ListeningRoom.savedRackLen($0) })
                     spaceRoot.addChild(m.root)
                     // 손으로 옮겨 둔 기기 자리 (공간·방마다 저장)
-                    if let a = UserDefaults.standard.array(forKey: lpUnitsKey(current)) as? [Float] { m.applyUnitPoses(a) }
+                    if let a = saved { m.applyUnitPoses(a) }
+                    // 처음 놓은 랙 길이를 기억해 다음에도 같은 랙 (기기 자리를 아직 옮긴 적 없어도)
+                    if saved == nil { UserDefaults.standard.set(m.unitPoses(), forKey: lpUnitsKey(current)) }
+                    // 같은 테마 다른 방에서 듣던 판을 이어 받음
+                    if let hand = lpHand, hand.1 == current {
+                        lpHand = nil
+                        if !m.adopt(hand.0) { ApplicationMusicPlayer.shared.stop() }
+                    }
                     if furnHidden { m.root.isEnabled = false; furnHiddenList.append(m.root) }
                     listen = m
                     lpLook = rm.lookMode
@@ -2126,7 +2158,10 @@ final class ExploreSession {
         }
         guard let m = listen else { lpUI(nil, dt); return }
         if let w = worlds[m.roomId] { m.retint(w.tint) }
-        let here = ready && current == m.roomId && fade > 0.5
+        // 같은 테마 음악감상실끼리는 한 방처럼 (건너가는 동안 바늘을 들어 멈추지 않음 — 건너간 방 기기가 이어 받음)
+        var sameMusic = false
+        if current != m.roomId, let ra = d.rec.room(m.roomId), let rb = rm, rb.place == "music", ra.place == "music" { sameMusic = Self.sameTheme(ra, rb) }
+        let here = (ready && current == m.roomId && fade > 0.5) || sameMusic
         m.tick(dt, here: here, head: f.toSaved(head))
         if let n = m.note { m.note = nil; tip = n; tipUntil = t + 5 }
         let ls = LPLibrary.shared.state
@@ -2149,11 +2184,12 @@ final class ExploreSession {
     }
 
     /// 감상실을 치움 (표지 창은 장면 뿌리로 돌려놓고, 그 방 밝기는 원래대로)
-    private func removeListen() {
+    private func removeListen(keepPlaying: Bool = false) {
         guard let m = listen else { return }
         if let c = lpCoverE { c.isEnabled = false; root.addChild(c) }
         if let c = lpBackE { c.isEnabled = false; root.addChild(c) }
-        m.remove()
+        if !keepPlaying { lpHand = nil }
+        m.remove(keepPlaying: keepPlaying)
         if let w = worlds[m.roomId], w.setLight(1) { vox?.remat(room: m.roomId) }
         listen = nil
         lpArtId = nil
@@ -2190,6 +2226,9 @@ final class ExploreSession {
     func lpPrev() { lastUITap = t; listen?.prev() }
     func lpEject() { lastUITap = t; listen?.eject() }
     func lpFlip() { lastUITap = t; listen?.flip() }
+    /// 같은 테마 다른 음악감상실로 넘겨줄 판 상태와 넘겨받을 방
+    @ObservationIgnored private var lpHand: (ListeningRoom.Handoff, Int)?
+
     private func lpUnitsKey(_ room: Int) -> String { "music.units.\(spaceId).\(room)" }
     /// 감상실 기기 하나 옮기기 (그 기기 막대를 끄는 손 자리)
     func dragLPMove(_ e: Entity, to p: SIMD3<Float>) {
@@ -2683,7 +2722,9 @@ final class ExploreSession {
             }
             if closingEvidence(i, ds) && !realClosed.contains(i) {
                 if closeSince[i] == nil { closeSince[i] = t }
-                if let c0 = closeSince[i], t - c0 > 1.0, t > (openHold[i] ?? 0), !standing { realClose(i) }
+                // 같은 테마 문은 열린 공간으로 보이므로 늦게 알면 부딪힘 → 0.3초면 닫힘으로 굳힘 (다른 테마의 1초는 열쇠 문이 번쩍이지 않게 하려던 것)
+                if let c0 = closeSince[i], t - c0 > (same ? 0.3 : 1.0), t > (openHold[i] ?? 0), !standing { realClose(i) }
+                if same && near && !inside && !standing { leafHold[i] = t + 1.5 }
             } else {
                 closeSince[i] = nil
             }
@@ -2746,7 +2787,9 @@ final class ExploreSession {
             // (새 기록이 2.5초 안 오면 띄움. 기다리는 동안은 문 자리 그물을 자주 다시 봄)
             let fresh = (doorSeenAt[i] ?? -100) > (nearAt[i] ?? 0) - 0.3 || t - (nearAt[i] ?? 0) > 2.5
             let shape: DoorLook
-            if real && near { shape = .leaf }
+            // 같은 테마 문: 닫힘 증거가 보이는 순간(굳히기 전)부터 1.5초는 닫힌 문으로 — 걸어오는 동안 열린 공간으로 보이다 그대로 부딪히던 것
+            let provisional = same && near && !inside && !standing && t < (leafHold[i] ?? -100)
+            if (real || provisional) && near { shape = .leaf }
             else if same { shape = .open }
             else if prog != nil { shape = .opening }
             else if doorOpen.contains(i) { shape = .open }

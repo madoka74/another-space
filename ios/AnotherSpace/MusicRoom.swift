@@ -627,10 +627,14 @@ final class ListeningRoom {
     private var lit: [(ModelEntity, [Mat])] = []
 
     private let inRoom: (SIMD3<Float>) -> Bool
+    private let spotOK: (SIMD3<Float>) -> Bool
 
+    /// inRoom: 손으로 옮길 때 갈 수 있는 곳 (이 방 안·벽에서 떨어짐), spot: 처음 저절로 놓을 때 (거기에 더해 문이 쓸고 지나가는 곳 밖)
+    /// rackLen: 전에 이 방에 놓았던 랙 안쪽 길이 (있으면 그대로 — 다시 와도 같은 랙)
     init(plan: Plan, look: LookMode, tint: SIMD3<Float>, roomId: Int, floorY: Float, ground: @escaping (SIMD3<Float>) -> Float,
-         inRoom: @escaping (SIMD3<Float>) -> Bool) {
+         inRoom: @escaping (SIMD3<Float>) -> Bool, spot: @escaping (SIMD3<Float>) -> Bool, rackLen: Float? = nil) {
         self.inRoom = inRoom
+        self.spotOK = spot
         self.plan = plan
         self.floorY = floorY
         self.look = look
@@ -648,6 +652,8 @@ final class ListeningRoom {
         level = Self.dimIdle
         Tex.with(look) {
             layoutTop()
+            if let r = rackLen, r.isFinite, r >= 0.3, r <= 1.1 { rackIn = r; fixedRack = true }
+            placeUnits()
             buildTurntable()
             buildRack()
             buildAmp()
@@ -785,8 +791,26 @@ final class ListeningRoom {
                 if vb != nil { break }
             }
         }
-        guard let v = vb else { return nil }
-        return finish(v.0, L: L, room: room, free: free, head: head)
+        if let v = vb { return finish(v.0, L: L, room: room, free: free, head: head) }
+        // 벽 앞에도 넓은 빈자리가 없으면 (좁고 가구가 많은 방) 방 가운데에 가장 가까운 빈 바닥 — 기기마다 placeUnits 가 둘레의 된 자리를 다시 찾음
+        let rc = (lo + hi) / 2
+        var cb: (SIMD2<Float>, Float)? = nil
+        var gu = lo.x
+        while gu <= hi.x {
+            var gv = lo.y
+            while gv <= hi.y {
+                let q = SIMD2<Float>(gu, gv)
+                gv += 0.1
+                guard inRoom(q), free(L.flat(q), 0.2) else { continue }
+                let dd = simd_distance(q, rc)
+                if cb == nil || dd < cb!.1 { cb = (q, dd) }
+            }
+            gu += 0.1
+        }
+        let cp = L.flat(cb?.0 ?? rc)
+        var fr = SIMD3<Float>(head.x - cp.x, 0, head.z - cp.y)
+        fr = simd_length(fr) > 0.1 ? simd_normalize(fr) : dir3(SIMD2<Float>(0, 1))
+        return finish(Plan(top: SIMD3<Float>(cp.x, L.floorY, cp.y), front: fr, length: 1.05, depth: 0.44), L: L, room: room, free: free, head: head)
     }
 
     /// 스피커 한 쌍·앰프 받침 자리 (가구 양옆 빈 바닥, 내 자리·문 여닫는 곳 밖). 스피커는 듣는 자리(가구 앞 2m 쯤)를 향해 살짝 안쪽으로
@@ -949,6 +973,85 @@ final class ListeningRoom {
         rackAt0 = SIMD3<Float>(right - outer / 2, 0, zR)
     }
 
+    private var fixedRack = false
+
+    /// 기기마다 놓일 자리를 확인·찾음 (만들기 전, base 기준): 그 기기 바닥 넓이 전체가 이 방 안의 평평한 한 면(가구 윗면 또는 바닥, 높낮이 2cm 안) 위이고
+    /// 다른 기기와 겹치지 않아야 함. 처음 정한 자리가 안 되면 둘레(35cm → 1.6m)에서 가장 가까운 된 자리 — 좁은 방에서 기기가 가구 밑이나 가구 속에 겹쳐 생기던 것.
+    /// 랙은 안 되면 10cm씩 짧게(40cm까지, 전에 놓았던 길이가 있으면 그 길이 그대로). 어디에도 안 되면 처음 자리의 가장 높은 면 위
+    private func placeUnits() {
+        let ttH = SIMD2<Float>(0.225, 0.18), ampH = SIMD2<Float>(0.215, 0.19)
+        var placed: [(SIMD3<Float>, SIMD2<Float>)] = []
+        func support(_ c: SIMD3<Float>, _ h: SIMD2<Float>) -> Float? {
+            var lo = Float.greatestFiniteMagnitude, hi = -Float.greatestFiniteMagnitude
+            for a: Float in [-1, -0.5, 0, 0.5, 1] {
+                for b: Float in [-1, 0, 1] {
+                    let w = base.convert(position: c + SIMD3<Float>(a * h.x, 0, b * h.y), to: root)
+                    guard w.x.isFinite, w.z.isFinite, spotOK(w) else { return nil }
+                    let g = groundAt(w)
+                    lo = min(lo, g); hi = max(hi, g)
+                }
+            }
+            guard hi - lo < 0.02, hi - floorY < 1.3 else { return nil }
+            return hi - base.position.y
+        }
+        func free(_ c: SIMD3<Float>, _ h: SIMD2<Float>) -> Bool {
+            !placed.contains { abs($0.0.x - c.x) < $0.1.x + h.x + 0.03 && abs($0.0.z - c.z) < $0.1.y + h.y + 0.03 }
+        }
+        func find(_ p0: SIMD3<Float>, _ h: SIMD2<Float>, within R: Float) -> SIMD3<Float>? {
+            var best: (SIMD3<Float>, Float)? = nil
+            var r: Float = 0
+            while r <= R + 1e-3 {
+                let n = r == 0 ? 1 : max(8, Int(2 * .pi * r / 0.08))
+                for k in 0..<n {
+                    let a = Float(k) / Float(n) * 2 * .pi
+                    var c = p0 + SIMD3<Float>(cos(a) * r, 0, sin(a) * r)
+                    guard free(c, h), let y = support(c, h) else { continue }
+                    c.y = y
+                    let up = y + base.position.y - floorY                 // 바닥에서 그 면까지
+                    let sc = r + abs(y) * 0.6 + (up < 0.25 ? 0.4 : 0)       // 가까울수록·처음 면 높이일수록·가구 위일수록
+                    if best == nil || sc < best!.1 { best = (c, sc) }
+                }
+                if let b = best, b.1 < r { break }                         // 더 먼 곳은 더 나을 수 없음
+                r += 0.05
+            }
+            return best?.0
+        }
+        func settle(_ p0: SIMD3<Float>, _ h: SIMD2<Float>) -> SIMD3<Float> {
+            var c = p0
+            var top = -Float.greatestFiniteMagnitude
+            for a: Float in [-1, 0, 1] { for b: Float in [-1, 0, 1] {
+                top = max(top, groundAt(base.convert(position: c + SIMD3<Float>(a * h.x, 0, b * h.y), to: root)))
+            } }
+            c.y = top - base.position.y
+            return c
+        }
+        // 턴테이블
+        let tp0 = find(ttAt0, ttH, within: 0.35) ?? find(ttAt0, ttH, within: 1.6) ?? settle(ttAt0, ttH)
+        ttAt0 = tp0
+        placed.append((tp0, ttH))
+        // 랙 (길이를 줄여 가며)
+        var lens: [Float] = [rackIn]
+        if !fixedRack { var l = rackIn - 0.1; while l >= 0.36 { lens.append(l); l -= 0.1 } }
+        func rackH(_ l: Float) -> SIMD2<Float> { SIMD2<Float>(l / 2 + Self.wallT, Self.rackD / 2) }
+        var rk: (SIMD3<Float>, Float)? = nil
+        for R: Float in [0.35, 1.6] {
+            for l in lens {
+                // 줄인 만큼 턴테이블 쪽으로 붙임
+                var p0 = rackAt0
+                p0.x += (rackIn - l) / 2
+                if let c = find(p0, rackH(l), within: R) { rk = (c, l); break }
+            }
+            if rk != nil { break }
+        }
+        if let r = rk { rackAt0 = r.0; rackIn = r.1 } else { rackAt0 = settle(rackAt0, rackH(rackIn)) }
+        placed.append((rackAt0, rackH(rackIn)))
+        // 앰프
+        ampAt0 = find(ampAt0, ampH, within: 0.35) ?? find(ampAt0, ampH, within: 1.6) ?? settle(ampAt0, ampH)
+    }
+
+    /// 랙 안쪽 길이 (저장 — 다음에 와도 같은 길이)
+    var rackLength: Float { rackIn }
+
     /// 턴테이블·랙 기준 자리를 base 기준으로
     private func tp(_ v: SIMD3<Float>) -> SIMD3<Float> { tt.convert(position: v, to: base) }
     private func rp(_ v: SIMD3<Float>) -> SIMD3<Float> { rack.convert(position: v, to: base) }
@@ -1022,7 +1125,7 @@ final class ListeningRoom {
 
     /// 기기 자리 저장용 (기기마다 x, 바닥 기준 높이, z, 방향 — 저장 좌표)
     func unitPoses() -> [Float] {
-        var a: [Float] = [2, Float(units.count)]
+        var a: [Float] = [3, Float(units.count), rackIn]
         for e in units {
             let p = e.convert(position: .zero, to: root)
             let f = e.convert(direction: SIMD3<Float>(0, 0, 1), to: root)
@@ -1031,12 +1134,16 @@ final class ListeningRoom {
         return a
     }
 
+    /// 저장한 랙 길이 (형식 3부터)
+    static func savedRackLen(_ a: [Float]) -> Float? { a.count >= 3 && a[0] == 3 ? a[2] : nil }
+
     func applyUnitPoses(_ a: [Float]) {
-        guard a.count >= 2, a[0] == 2 else { return }
+        guard a.count >= 2, a[0] == 2 || a[0] == 3 else { return }
         let n = Int(a[1])
-        guard n >= 3, a.count == 2 + n * 4 else { return }
+        let h = a[0] == 3 ? 3 : 2                   // 앞머리 (형식 3: 랙 길이)
+        guard n >= 3, a.count == h + n * 4 else { return }
         for (k, e) in units.enumerated() where k < n {
-            let i = 2 + k * 4
+            let i = h + k * 4
             let p0 = e.position, q0 = e.orientation
             guard [a[i], a[i + 1], a[i + 2], a[i + 3]].allSatisfy({ $0.isFinite }) else { continue }
             e.setPosition(SIMD3<Float>(a[i], floorY + a[i + 1], a[i + 2]), relativeTo: root)
@@ -1198,7 +1305,8 @@ final class ListeningRoom {
         box([W - T * 2, H, T], wood, at: [0, H / 2, -D / 2 + T / 2], in: rk, tile: 0.6)
         box([W - T * 2, 0.04, T], wood, at: [0, T + 0.02, D / 2 - T / 2], in: rk, tile: 0.6)       // 앞 턱 (낮게 — 등이 보이게)
         // 앨범이 아직 없을 때 빈 랙 안에 세워 두는 안내 카드 (불러오는 중·권한 없음·비었음)
-        let nc = model(MeshResource.generatePlane(width: rackIn - 0.04, height: 0.1), [.solid([0.1, 0.09, 0.08], 1)],
+        let nw = min(rackIn - 0.04, 0.52)                     // 그림(1024×176)과 같은 비율 — 랙이 길어도 글씨가 옆으로 늘어나지 않게
+        let nc = model(MeshResource.generatePlane(width: nw, height: nw * 176 / 1024), [.solid([0.1, 0.09, 0.08], 1)],
                        at: [0, T + 0.13, 0], in: rk, hull: false)
         nc.orientation = simd_quatf(angle: -0.12, axis: [1, 0, 0])
         noteCard = nc
@@ -2196,8 +2304,82 @@ final class ListeningRoom {
 
     // MARK: 끝
     /// 방을 떠나거나 테마가 바뀜: 소리를 멈추고 치움
-    func remove() {
-        if armMode == .track || onPlatter { player.stop() }
+    /// 같은 테마 음악감상실로 옮겨 갈 때 넘겨줄 상태 (판이 플레이어에 얹혀 가만있을 때만 — 꺼내는·얹는 중엔 nil)
+    struct Handoff {
+        var albumId: MusicItemID
+        var album: LPAlbum
+        var tracks: [Track], durs: [Double], cum: [Double], total: Double, tracksDone: Bool
+        var trackIdx: Int, pos: Double, ended: Bool, queued: Bool
+        var needle: Int                      // 0 쉼, 1 판 위 재생, 2 판 위로 들림(다른 곳에서 멈춤), 3 재생하러 가는 중
+        var platterAngle: Float, spin: Float, flipped: Bool
+    }
+
+    func handoff() -> Handoff? {
+        guard onPlatter, phase == .ready, let a = album else { return nil }
+        syncPos()
+        let nd: Int
+        switch armMode {
+        case .track: nd = 1
+        case .hover: nd = 2
+        case .cue: nd = playOnTouch ? 3 : 2
+        case .rest, .ret: nd = 0
+        }
+        return Handoff(albumId: a.id, album: a, tracks: tracks, durs: durs, cum: cum, total: total, tracksDone: tracksDone,
+                       trackIdx: trackIdx, pos: pos, ended: ended, queued: queued, needle: nd,
+                       platterAngle: platterAngle, spin: spin, flipped: flipped)
+    }
+
+    /// 넘겨받은 상태 그대로 (움직임 없이 바로): 판은 플래터 위, 자켓은 받침에, 바늘·플래터·조명도 그 상태. 음악은 끊지 않음
+    @discardableResult
+    func adopt(_ h: Handoff) -> Bool {
+        guard phase == .idle, sel == nil, let i = lib.albums.firstIndex(where: { $0.id == h.albumId }) else { return false }
+        sel = i
+        album = h.album
+        tracks = h.tracks; durs = h.durs; cum = h.cum; total = h.total; tracksDone = h.tracksDone
+        trackIdx = h.trackIdx; pos = h.pos; ended = h.ended; queued = h.queued
+        flipped = h.flipped
+        Tex.with(look) { dress(h.album) }
+        disc.removeFromParent()
+        platter.addChild(disc)
+        disc.transform = Transform(scale: SIMD3<Float>(1, 1, 1), rotation: simd_quatf(angle: 0, axis: [0, 1, 0]),
+                                   translation: SIMD3<Float>(0, Self.recY - 0.087 - 0.001, 0))
+        disc.isEnabled = true
+        onPlatter = true
+        sleeve.transform = standPose()
+        sleeve.isEnabled = true
+        phase = .ready
+        platterAngle = h.platterAngle
+        spin = h.spin
+        switch h.needle {
+        case 1:
+            armMode = .track
+            armLift = 0
+            armPhi = Self.phiFor(radius())
+            motorWas = true
+            startCrackle()
+        case 2:
+            armMode = .hover
+            armLift = Self.liftUp
+            armPhi = Self.phiFor(radius())
+            motorWas = true
+        case 3:
+            armLift = Self.liftUp
+            armPhi = Self.phiFor(radius())
+            motorWas = true
+            cueTo(radius(), play: true)
+            armStep = 1
+        default:
+            armMode = .rest
+        }
+        applyArm()
+        level = Self.dimPlay
+        relight(force: true)
+        layoutSpines()
+        return true
+    }
+
+    func remove(keepPlaying: Bool = false) {
+        if !keepPlaying && (armMode == .track || onPlatter) { player.stop() }
         stopCrackle()
         root.removeFromParent()
     }
