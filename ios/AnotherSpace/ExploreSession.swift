@@ -410,7 +410,6 @@ final class ExploreSession {
     @ObservationIgnored private var realHits: [Int: [UUID: Set<Int>]] = [:]   // 문 → 그물 덩어리마다 막힌 칸
     @ObservationIgnored private var cover: [Int: Float] = [:]       // 문틀 안쪽이 막힌 비율
     @ObservationIgnored private var closeSince: [Int: Float] = [:]  // 닫힘 증거가 시작된 때 (1초 이어지면 닫힘)
-    @ObservationIgnored private var leafHold: [Int: Float] = [:]    // 같은 테마 문: 닫힘 증거가 보이자마자 임시로 닫힌 문을 보이는 끝 시각
     @ObservationIgnored private var doorSeenAt: [Int: Float] = [:]  // 그 문 자리를 그물·평면으로 마지막에 새로 본 때
     @ObservationIgnored private var nearAt: [Int: Float] = [:]      // 그 문 1m 안에 들어온 때
     @ObservationIgnored private var openHold: [Int: Float] = [:]    // 이때까지는 다시 닫힘으로 치지 않음 (방금 문 자리를 지남)
@@ -1067,7 +1066,9 @@ final class ExploreSession {
             // 옮겨져 잠깐 보였다 사라졌음. 창 크기가 거의 없을 때도 끔
             let b = card.visualBounds(relativeTo: card)
             let closing = (name == "docent" && docent == nil) || (name == "stars" && starPick == nil)
-            let on = card.isEnabled && !closing && b.extents.x > 0.05 && b.extents.y > 0.05
+            // 안내판(hud)은 메뉴(버튼)가 떠 있을 때만 막대 — 잠깐 보고 닫는 알림·불러오기 표시엔 옮길 일이 없음
+            let transient = name == "hud" && !hudMenu
+            let on = card.isEnabled && !closing && !transient && b.extents.x > 0.05 && b.extents.y > 0.05
             if bar.isEnabled != on { bar.isEnabled = on }
             guard on else { continue }
             bar.position = card.convert(position: SIMD3<Float>(b.center.x, b.min.y - 0.035, 0), to: root)
@@ -2722,9 +2723,7 @@ final class ExploreSession {
             }
             if closingEvidence(i, ds) && !realClosed.contains(i) {
                 if closeSince[i] == nil { closeSince[i] = t }
-                // 같은 테마 문은 열린 공간으로 보이므로 늦게 알면 부딪힘 → 0.3초면 닫힘으로 굳힘 (다른 테마의 1초는 열쇠 문이 번쩍이지 않게 하려던 것)
-                if let c0 = closeSince[i], t - c0 > (same ? 0.3 : 1.0), t > (openHold[i] ?? 0), !standing { realClose(i) }
-                if same && near && !inside && !standing { leafHold[i] = t + 1.5 }
+                if let c0 = closeSince[i], t - c0 > 1.0, t > (openHold[i] ?? 0), !standing { realClose(i) }
             } else {
                 closeSince[i] = nil
             }
@@ -2787,9 +2786,7 @@ final class ExploreSession {
             // (새 기록이 2.5초 안 오면 띄움. 기다리는 동안은 문 자리 그물을 자주 다시 봄)
             let fresh = (doorSeenAt[i] ?? -100) > (nearAt[i] ?? 0) - 0.3 || t - (nearAt[i] ?? 0) > 2.5
             let shape: DoorLook
-            // 같은 테마 문: 닫힘 증거가 보이는 순간(굳히기 전)부터 1.5초는 닫힌 문으로 — 걸어오는 동안 열린 공간으로 보이다 그대로 부딪히던 것
-            let provisional = same && near && !inside && !standing && t < (leafHold[i] ?? -100)
-            if (real || provisional) && near { shape = .leaf }
+            if real && near { shape = .leaf }
             else if same { shape = .open }
             else if prog != nil { shape = .opening }
             else if doorOpen.contains(i) { shape = .open }
