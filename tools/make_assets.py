@@ -2326,7 +2326,7 @@ def lp_sfx():
     h = (_lowpass(h, 9000) - _lowpass(h, 3000)) * 0.02
     x = buf + h
     x = x - _lowpass(x, 300)                    # 낮은 소리(웅웅거림)는 빼고 지글거림만
-    save_wav('lp_crackle', x, -24, loop=True)
+    save_wav('lp_crackle', x, -18, loop=True)
     # 판이 종이(속지)에서 미끄러져 나오고 들어가는 소리: 아주 가는 스침
     n = int(SR * 0.9)
     t = _t(0.9)
@@ -2334,6 +2334,47 @@ def lp_sfx():
     x = _lowpass(x, 7000) - _lowpass(x, 1800)
     env = smooth(0, 0.15, t) * smooth(0.9, 0.55, t) * (0.8 + 0.2 * np.sin(t * 2 * np.pi * 5))
     save_wav('lp_slide', x * env, -18)
+    # 모터 켜짐: 계전기 딸깍 + 벨트가 붙으며 차오르는 가는 '위잉' (낮은 웅웅거림은 빼고 200Hz 위만)
+    def whir(dur, f0, f1, rise):
+        t = _t(dur)
+        f = f0 + (f1 - f0) * (smooth(0, dur * 0.85, t) if rise else 1 - smooth(0, dur * 0.85, t))
+        ph = 2 * np.pi * np.cumsum(f) / SR
+        x = np.sin(ph) * 0.5 + np.sin(ph * 2) * 0.3 + np.sin(ph * 3.01) * 0.15
+        n = r.standard_normal(len(t))
+        x += (_lowpass(n, 2600) - _lowpass(n, 700)) * 0.12            # 벨트·베어링 스침
+        x = x - _lowpass(x, 200)
+        return t, x
+    t, x = whir(1.2, 190, 360, True)
+    env = smooth(0, 0.12, t) * (1 - smooth(0.7, 1.2, t) * 0.75)
+    buf = x * env * 0.5
+    k = r.standard_normal(int(SR * 0.005))
+    _place(buf, (_lowpass(k, 5000) - _lowpass(k, 800)) * np.exp(-np.arange(len(k)) / (SR * 0.0012)) * 1.2, 0.0)
+    save_wav('lp_motor_on', buf, -14)
+    t, x = whir(1.7, 360, 150, False)
+    env = smooth(0, 0.05, t) * (1 - smooth(0.2, 1.7, t)) * 0.35
+    buf = x * env
+    k = r.standard_normal(int(SR * 0.005))
+    _place(buf, (_lowpass(k, 5000) - _lowpass(k, 800)) * np.exp(-np.arange(len(k)) / (SR * 0.0012)), 0.0)
+    save_wav('lp_motor_off', buf, -16)
+    # 큐 레버 내림: 레버 딸깍 + 기름 댐퍼로 천천히 내려가는 아주 작은 '스으' (0.9초)
+    t = _t(1.0)
+    n = r.standard_normal(len(t))
+    buf = (_lowpass(n, 4500) - _lowpass(n, 1200)) * 0.05 * smooth(0.03, 0.2, t) * (1 - smooth(0.5, 1.0, t))
+    k = r.standard_normal(int(SR * 0.006))
+    _place(buf, (_lowpass(k, 4200) - _lowpass(k, 700)) * np.exp(-np.arange(len(k)) / (SR * 0.0016)), 0.0)
+    save_wav('lp_cue_down', buf, -15)
+    # 큐 레버 올림: 짧고 단단한 딸깍 두 겹 + 톤암이 들리며 나는 작은 금속 '틱'
+    buf = np.zeros(int(SR * 0.3))
+    for at, a, c in [(0.0, 1.0, 4200), (0.012, 0.5, 2600), (0.09, 0.35, 6000)]:
+        k = r.standard_normal(int(SR * 0.005))
+        _place(buf, (_lowpass(k, c) - _lowpass(k, 600)) * np.exp(-np.arange(len(k)) / (SR * 0.0014)) * a, at)
+    save_wav('lp_cue_up', buf, -14)
+    # 판의 '톡' (먼지 하나 — 재생 중 가끔), 세 가지
+    for i, (w, cut) in enumerate([(0.0012, 1800), (0.002, 1200), (0.0008, 2600)]):
+        buf = np.zeros(int(SR * 0.06))
+        k = r.standard_normal(int(SR * w)) * np.hanning(int(SR * w))
+        _place(buf, k - _lowpass(k, cut), 0.005)
+        save_wav('lp_pop%d' % (i + 1), buf, -12)
 
 
 def scan_grid():

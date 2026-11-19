@@ -207,7 +207,7 @@ enum LPArt {
 
     /// 등: 56×860 (가로 = 두께, 세로 = 높이). 글씨는 위에서 아래로 (세운 LP 를 고개를 오른쪽으로 기울여 읽는 방향)
     static func spine(_ a: LPAlbum, look: LookMode) -> TextureResource? {
-        let W = 56, H = 860
+        let W = 32, H = 860
         let line = look == .line
         let bg = line ? UIColor.white : ui(a.bg)
         let fg = line ? UIColor(white: 0.07, alpha: 1) : ui(a.fg)
@@ -215,28 +215,62 @@ enum LPArt {
             bg.setFill(); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
             // 종이 결: 아주 옅은 세로 줄
             c.setFillColor(UIColor(white: line ? 0 : 1, alpha: line ? 0.0 : 0.05).cgColor)
-            c.fill(CGRect(x: 0, y: 0, width: 3, height: H))
-            c.setFillColor(UIColor(white: 0, alpha: line ? 1 : 0.22).cgColor)
-            c.fill(CGRect(x: W - (line ? 3 : 2), y: 0, width: line ? 3 : 2, height: H))
-            if line { c.fill(CGRect(x: 0, y: 0, width: 3, height: H)) }
+            c.fill(CGRect(x: 0, y: 0, width: 2, height: H))
+            c.setFillColor(UIColor(white: 0, alpha: line ? 1 : 0.3).cgColor)
+            c.fill(CGRect(x: W - 2, y: 0, width: 2, height: H))
+            if line { c.fill(CGRect(x: 0, y: 0, width: 2, height: H)) }
             c.saveGState()
             c.translateBy(x: CGFloat(W), y: 0)
             c.rotate(by: .pi / 2)
             // 회전한 좌표: x = 위→아래 (0~H), y = 오른쪽→왼쪽 (0~W)
-            let pad: CGFloat = 46
+            let pad: CGFloat = 40
             let room = CGFloat(H) - pad * 2
-            var size: CGFloat = 25
+            var size: CGFloat = 17
             func text(_ s: CGFloat) -> NSAttributedString {
                 let t = NSMutableAttributedString(string: a.title, attributes: [.font: UIFont.systemFont(ofSize: s, weight: .bold), .foregroundColor: fg])
                 t.append(NSAttributedString(string: "   " + a.artist, attributes: [.font: UIFont.systemFont(ofSize: s * 0.86, weight: .regular), .foregroundColor: fg.withAlphaComponent(0.85)]))
                 return t
             }
             var t = text(size)
-            while t.size().width > room && size > 15 { size -= 1; t = text(size) }
+            while t.size().width > room && size > 11 { size -= 1; t = text(size) }
             let sz = t.size()
             let y = (CGFloat(W) - sz.height) / 2
             t.draw(with: CGRect(x: pad, y: y, width: room, height: sz.height + 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
             c.restoreGState()
+        }
+        return tex(cg, look: look)
+    }
+
+    /// 랙 안내 카드 (1024×176): 어두운 종이에 밝은 글씨
+    static func note(_ s: String, look: LookMode) -> TextureResource? {
+        let line = look == .line
+        let W = 1024, H = 176
+        let cg = image(W, H) { c in
+            (line ? UIColor.white : UIColor(red: 0.12, green: 0.105, blue: 0.09, alpha: 1)).setFill()
+            c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            let fg = line ? UIColor(white: 0.07, alpha: 1) : UIColor(red: 0.93, green: 0.88, blue: 0.8, alpha: 1)
+            let p = NSMutableParagraphStyle(); p.alignment = .center
+            var size: CGFloat = 54
+            var t = NSAttributedString(string: s, attributes: [.font: UIFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: fg, .paragraphStyle: p])
+            while t.size().width > CGFloat(W) - 60 && size > 28 {
+                size -= 2
+                t = NSAttributedString(string: s, attributes: [.font: UIFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: fg, .paragraphStyle: p])
+            }
+            let h = t.size().height
+            t.draw(in: CGRect(x: 30, y: (CGFloat(H) - h) / 2, width: CGFloat(W) - 60, height: h + 2))
+        }
+        return tex(cg, look: look)
+    }
+
+    /// 자켓 윗면 (8×32, 세로 = 두께): 앞·뒤 판지 두 겹 사이로 안의 검은 판이 비침 — 위에서 봐도 책이 아니라 LP
+    static func jacketTop(look: LookMode) -> TextureResource? {
+        let line = look == .line
+        let cg = image(8, 32) { c in
+            let rows: [(Int, Int, CGFloat)] = line ? [(0, 32, 1), (13, 6, 0.1)] : [(0, 32, 0.9), (0, 3, 1), (29, 3, 1), (7, 18, 0.16), (9, 14, 0.08)]
+            for (y, h, w) in rows {
+                UIColor(white: w, alpha: 1).setFill()
+                c.fill(CGRect(x: 0, y: y, width: 8, height: h))
+            }
         }
         return tex(cg, look: look)
     }
@@ -449,7 +483,7 @@ final class ListeningRoom {
 
     // 배치 (base 기준)
     private var rackIn: Float = 0.6          // 랙 안쪽 길이
-    private static let spineT: Float = 0.022
+    private static let spineT: Float = 0.012                      // 칸 폭 (자켓 하나 — 실제 LP 처럼 얇게, 책 같지 않게)
     private static let sleeveS: Float = 0.315
     private static let rackH: Float = 0.345, rackD: Float = 0.33, wallT: Float = 0.018
 
@@ -490,6 +524,30 @@ final class ListeningRoom {
     private var poolIdx: [Int] = []
     private var poolMats: [[Mat]] = []
     private var spineTex: [MusicItemID: TextureResource] = [:]
+    private var topTex: TextureResource?
+    private var noteCard: ModelEntity?
+    private var noteText = ""
+
+    /// 랙 안내 카드: 앨범이 하나라도 보이면 숨김, 아니면 보관함 상태를 글로 (불러오는 중엔 점이 차오름)
+    private func tickNote() {
+        guard let nc = noteCard else { return }
+        let show = lib.albums.isEmpty
+        if nc.isEnabled != show { nc.isEnabled = show }
+        guard show else { return }
+        let msg: String
+        switch lib.state {
+        case .denied: msg = "Apple Music 접근을 허용하면 앨범이 꽂혀요"
+        case .empty: msg = "Apple Music 보관함에 앨범이 없어요"
+        case .failed: msg = "Apple Music 보관함을 읽지 못했어요"
+        default: msg = "앨범을 꽂는 중" + String(repeating: "·", count: 1 + Int(t * 2) % 3)
+        }
+        guard msg != noteText else { return }
+        noteText = msg
+        let tx = Tex.with(look) { LPArt.note(msg, look: look) }
+        let ms: [Mat] = [.img(tx, SIMD3<Float>(1, 1, 1) * tint)]
+        if let i = lit.firstIndex(where: { $0.0 === nc }) { lit[i].1 = ms }
+        nc.model?.materials = Tex.with(look) { ms.map(mat) }
+    }
     private var offset: Float = 0
     private var vel: Float = 0
     private var dragging = false             // 손가락으로 쓸어 넘기는 중
@@ -552,6 +610,9 @@ final class ListeningRoom {
     private var beatPh: Float = 0
     private var bpm: Float = 104
     private var crackle: AudioPlaybackController?
+    private var motorWas = false
+    private var cueSounded = false
+    private var cueAt: SIMD3<Float> { tp(SIMD3<Float>(Self.spindle.x + Self.pivot.x + 0.035, 0.1, Self.spindle.z + Self.pivot.y + 0.05)) }
     private var crackleE: Entity?
 
     // 재질 (밝기에 따라 다시 입힘)
@@ -565,7 +626,11 @@ final class ListeningRoom {
     }
     private var lit: [(ModelEntity, [Mat])] = []
 
-    init(plan: Plan, look: LookMode, tint: SIMD3<Float>, roomId: Int, floorY: Float, ground: @escaping (SIMD3<Float>) -> Float) {
+    private let inRoom: (SIMD3<Float>) -> Bool
+
+    init(plan: Plan, look: LookMode, tint: SIMD3<Float>, roomId: Int, floorY: Float, ground: @escaping (SIMD3<Float>) -> Float,
+         inRoom: @escaping (SIMD3<Float>) -> Bool) {
+        self.inRoom = inRoom
         self.plan = plan
         self.floorY = floorY
         self.look = look
@@ -587,7 +652,6 @@ final class ListeningRoom {
             buildRack()
             buildAmp()
             buildSleeve()
-            for (p, f) in plan.speakers { buildSpeaker(at: p, facing: f) }
             for k in units.indices { addMoveBar(k) }
         }
         relight(force: true)
@@ -752,25 +816,7 @@ final class ListeningRoom {
                 }
             }
         }
-        let listen = p.top + fz * 2.0
-        for side: Float in [-1, 1] {
-            var placed = false
-            search: for e in stride(from: Float(0), through: 0.7, by: 0.1) {
-                for z: Float in [0, 0.1, -0.08, 0.2] {
-                    let extra = side < 0 ? leftUsed : 0
-                    let c = p.top + fx * (side * (p.length / 2 + 0.2 + extra + e)) + fz * (z - p.depth / 2 + 0.17)
-                    let c0 = SIMD3<Float>(c.x, floorY, c.z)
-                    var f = listen - c0; f.y = 0
-                    f = simd_length(f) > 0.1 ? simd_normalize(f) : fz
-                    // 앞을 너무 틀지 않게 (가구 앞 방향에서 20° 안)
-                    let ang = atan2(simd_dot(simd_cross(fz, f), up), simd_dot(fz, f))
-                    let ca = max(-0.35, min(0.35, ang))
-                    f = simd_quatf(angle: ca, axis: up).act(fz)
-                    if ok(c0, 0.14, 0.18, f) { p.speakers.append((c0, f)); placed = true; break search }
-                }
-            }
-            _ = placed
-        }
+        _ = leftUsed                                // 바닥 톨보이 스피커는 두지 않음 (방마다 자리가 들쭉날쭉해 하나만 생기거나 안 생김)
         return p
     }
 
@@ -953,9 +999,23 @@ final class ListeningRoom {
         var f = base.convert(position: head, from: root) - np; f.y = 0
         var q = e.orientation
         if simd_length(f) > 0.3 { q = simd_slerp(q, simd_quatf(angle: atan2(f.x, f.z), axis: [0, 1, 0]), 0.25) }
+        // 방 밖·벽 속·높은 가구 속으로는 가지 않음 (그 너머로 끌면 마지막 괜찮던 자리에 멈춰 있음 — 사라져 못 찾던 것)
+        guard fits(k, at: np, rot: q) else { return }
         np.y = surfaceY(k, at: np, rot: q)
         e.position = np
         e.orientation = q
+    }
+
+    /// 그 자리(base 기준)에 기기가 놓일 수 있나: 바닥 넓이 모서리·가운데가 모두 이 방 안 빈 곳, 그 자리 면이 1.3m 아래
+    private func fits(_ k: Int, at c: SIMD3<Float>, rot q: simd_quatf) -> Bool {
+        let h = unitHalf[k]
+        for (a, b) in [(Float(0), Float(0)), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            let pb = c + q.act(SIMD3<Float>(a * h.x, 0, b * h.y))
+            let w = base.convert(position: pb, to: root)
+            guard w.x.isFinite, w.z.isFinite, inRoom(w) else { return false }
+            if groundAt(w) - floorY > 1.3 { return false }
+        }
+        return true
     }
 
     func moveEnd() { if moveFrom != nil { moveFrom = nil; Sfx.play("lp_click", in: base, at: .zero, gain: -26) } }
@@ -975,18 +1035,14 @@ final class ListeningRoom {
         guard a.count >= 2, a[0] == 2 else { return }
         let n = Int(a[1])
         guard n >= 3, a.count == 2 + n * 4 else { return }
-        // 저장한 스피커가 지금 찾은 것보다 많으면 (그때는 자리가 있었음) 저장한 자리에 더 만듦 — 개수가 달라 저장 자리를 버리던 것
-        while units.count < n {
-            let i = 2 + units.count * 4
-            Tex.with(look) {
-                buildSpeaker(at: SIMD3<Float>(a[i], floorY, a[i + 2]), facing: SIMD3<Float>(sin(a[i + 3]), 0, cos(a[i + 3])))
-                addMoveBar(units.count - 1)
-            }
-        }
         for (k, e) in units.enumerated() where k < n {
             let i = 2 + k * 4
+            let p0 = e.position, q0 = e.orientation
+            guard [a[i], a[i + 1], a[i + 2], a[i + 3]].allSatisfy({ $0.isFinite }) else { continue }
             e.setPosition(SIMD3<Float>(a[i], floorY + a[i + 1], a[i + 2]), relativeTo: root)
             e.setOrientation(simd_quatf(angle: a[i + 3], axis: [0, 1, 0]), relativeTo: root)
+            // 방이 바뀌어 그 자리가 이제 벽 속·방 밖이면 처음 자리 그대로
+            if !fits(k, at: e.position, rot: e.orientation) { e.position = p0; e.orientation = q0; continue }
             // 가구가 바뀌었을 수 있으니 그 자리 면에 다시 앉힘
             e.position.y = surfaceY(k, at: e.position, rot: e.orientation)
         }
@@ -1020,26 +1076,6 @@ final class ListeningRoom {
         model(LPMesh.mesh([topC], "platterTop"), [.metal(SIMD3<Float>(0.6, 0.6, 0.62), 0.35)], in: pl, hull: false)
         _ = cyl(0.003, 0.146, .solid(SIMD3<Float>(0.07, 0.07, 0.075), 0.9), at: [0, 0.0295, 0], in: pl)
         _ = cyl(0.02, 0.0036, .metal(SIMD3<Float>(0.85, 0.85, 0.87), 0.15), at: [0, 0.041, 0], in: pl)
-        // 판의 반사 (돌지 않는 넓은 빛줄기 — 판이 돌아도 빛은 그 자리)
-        if look != .line, let g = Tex.get("glow", color: true) {
-            var m = UnlitMaterial(color: UIColor(white: 1, alpha: 1))
-            var tp = MaterialParameters.Texture(g); tp.sampler = Tex.clamp
-            m.color = .init(tint: UIColor(white: 0.5, alpha: 1), texture: tp)
-            m.blending = .transparent(opacity: .init(scale: 0.1))
-            m.writesDepth = false
-            let sh = Entity()
-            sh.position = [sp.x, Self.recY + 0.0007, sp.z]
-            sh.isEnabled = false
-            tt.addChild(sh)
-            for a: Float in [0.6, 0.6 + .pi] {
-                let q = ModelEntity(mesh: .generatePlane(width: 0.2, depth: 0.05), materials: [m])
-                q.position = [cos(a) * 0.1, 0, -sin(a) * 0.1]
-                q.orientation = simd_quatf(angle: a, axis: [0, 1, 0])
-                sh.addChild(q)
-            }
-            Sorting.apply(sh, 27)
-            sheen = sh
-        }
         // 톤암 받침 (축 둘레 둥근 받침 + 축 기둥)
         let pv = SIMD3<Float>(sp.x + Self.pivot.x, 0, sp.z + Self.pivot.y)
         _ = cyl(0.008, 0.036, .metal(SIMD3<Float>(0.55, 0.55, 0.57), 0.3), at: [pv.x, 0.091, pv.z], in: tt)
@@ -1102,6 +1138,22 @@ final class ListeningRoom {
                          at: lampAt - sd * 0.0085 + SIMD3<Float>(0, 0.001, 0), in: tt, hull: false)
         lens.orientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: -sd)
         strobeLight = lens
+        // 스트로브 등이 비추는 곳: 판 위가 아니라 플래터 옆면(점 무늬) 한 자리만 붉게 — 돌 때만
+        if look != .line, let g = Tex.get("glow", color: true), let mk = Tex.get("glow_a", raw: true) {
+            var m = UnlitMaterial(color: .white)
+            var tp = MaterialParameters.Texture(g); tp.sampler = Tex.clamp
+            m.color = .init(tint: UIColor(red: 1, green: 0.25, blue: 0.12, alpha: 1), texture: tp)
+            var mp = MaterialParameters.Texture(mk); mp.sampler = Tex.clamp
+            m.blending = .transparent(opacity: .init(scale: 0.55, texture: mp))
+            m.writesDepth = false
+            let rg = ModelEntity(mesh: .generatePlane(width: 0.07, height: 0.04), materials: [m])
+            rg.position = SIMD3<Float>(sp.x, 0.101, sp.z) + sd * 0.1515
+            rg.orientation = simd_quatf(from: SIMD3<Float>(0, 0, 1), to: sd)
+            rg.isEnabled = false
+            tt.addChild(rg)
+            Sorting.apply(rg, 27)
+            sheen = rg
+        }
         // 놓을 자리 미리 보기: 자켓을 쥐고 플레이어 위로 오면 플래터 위에 판 모양이 은은히 떠서 '여기서 놓으면 얹힘'을 알림
         let gh = ModelEntity(mesh: .generateCylinder(height: 0.002, radius: 0.151), materials: [mat(.clear(SIMD3<Float>(1, 0.95, 0.85), 0.28))])
         gh.position = SIMD3<Float>(sp.x, Self.recY + 0.002, sp.z)
@@ -1145,19 +1197,26 @@ final class ListeningRoom {
         for sx: Float in [-1, 1] { box([T, H, D], wood, at: [sx * (W / 2 - T / 2), H / 2, 0], in: rk, tile: 0.6) }
         box([W - T * 2, H, T], wood, at: [0, H / 2, -D / 2 + T / 2], in: rk, tile: 0.6)
         box([W - T * 2, 0.04, T], wood, at: [0, T + 0.02, D / 2 - T / 2], in: rk, tile: 0.6)       // 앞 턱 (낮게 — 등이 보이게)
+        // 앨범이 아직 없을 때 빈 랙 안에 세워 두는 안내 카드 (불러오는 중·권한 없음·비었음)
+        let nc = model(MeshResource.generatePlane(width: rackIn - 0.04, height: 0.1), [.solid([0.1, 0.09, 0.08], 1)],
+                       at: [0, T + 0.13, 0], in: rk, hull: false)
+        nc.orientation = simd_quatf(angle: -0.12, axis: [1, 0, 0])
+        noteCard = nc
         // 등 (보이는 칸 + 양끝 하나씩)
         let n = Int(rackIn / Self.spineT) + 2
         let s = SIMD3<Float>(Self.spineT - 0.0015, Self.sleeveS - 0.003, Self.sleeveS - 0.01)
-        var spineF = LPMesh(), rest = LPMesh()
+        var spineF = LPMesh(), rest = LPMesh(), topF = LPMesh()
         spineF.boxFace(.zero, s, axis: 2, sign: 1, tile: 0)
-        for (a, sg) in [(0, Float(1)), (0, -1), (1, 1), (1, -1), (2, -1)] { rest.boxFace(.zero, s, axis: a, sign: sg, tile: 0) }
+        topF.boxFace(.zero, s, axis: 1, sign: 1, tile: 0)          // 윗면 uv: v = 두께 방향
+        for (a, sg) in [(0, Float(1)), (0, -1), (1, -1), (2, -1)] { rest.boxFace(.zero, s, axis: a, sign: sg, tile: 0) }
         // 등 면 uv: 그림은 가로 = 두께(x), 세로 = 높이(y)
         spineF.uv = [SIMD2<Float>(0, 0), SIMD2<Float>(1, 0), SIMD2<Float>(1, 1), SIMD2<Float>(0, 1)]
-        let mesh = LPMesh.mesh([rest, spineF], "lpSpine")
+        let mesh = LPMesh.mesh([rest, topF, spineF], "lpSpine")
+        topTex = Tex.with(look) { LPArt.jacketTop(look: look) }
         // 등은 손가락으로 직접 닿아야 함 (touch) — 바라보고 집는 탭·끌기는 받지 않음
         for k in 0..<n {
             let e = ModelEntity()
-            if let mesh { e.model = ModelComponent(mesh: mesh, materials: [mat(.solid([0.2, 0.2, 0.2], 0.8)), mat(.solid([0.2, 0.2, 0.2], 1))]) }
+            if let mesh { e.model = ModelComponent(mesh: mesh, materials: [mat(.solid([0.2, 0.2, 0.2], 0.8)), mat(.solid([0.2, 0.2, 0.2], 0.7)), mat(.solid([0.2, 0.2, 0.2], 1))]) }
             e.name = "lpspine-\(k)"
             e.isEnabled = false
             rk.addChild(e)
@@ -1196,7 +1255,8 @@ final class ListeningRoom {
                     spineTex[a.id] = tx
                     made += 1
                 }
-                let ms: [Mat] = [.solid(a.bg * 0.82, 0.8), tx != nil ? .img(tx, SIMD3<Float>(1, 1, 1) * tint) : .solid(a.bg, 1)]
+                let ms: [Mat] = [.solid(a.bg * 0.82, 0.8), topTex != nil ? .img(topTex, (a.bg * 0.7 + 0.12) * tint) : .solid(a.bg * 0.6, 0.7),
+                                 tx != nil ? .img(tx, SIMD3<Float>(1, 1, 1) * tint) : .solid(a.bg, 1)]
                 if tx != nil || poolIdx[k] != i {
                     poolMats[k] = ms
                     e.model?.materials = Tex.with(look) { ms.map(mat) }
@@ -1204,9 +1264,13 @@ final class ListeningRoom {
                 if tx != nil { poolIdx[k] = i } else { poolIdx[k] = -2 - i }       // 그림이 아직: 다음 화면에 다시
             }
             if !e.isEnabled { e.isEnabled = true }
-            // 손가락이 다가간 등은 살짝 앞으로 (닿을 등이 어느 것인지 보이게 — 실제로 판을 빼려 할 때처럼)
-            let pz: Float = (pokeX.map { abs($0 - cx) < Self.spineT / 2 } ?? false) ? 0.009 : 0
-            e.position = SIMD3<Float>((x0 + x1) / 2, Self.wallT + Self.sleeveS / 2 + 0.0005 + pz * 0.3, pz)
+            // 손가락이 가리킨 앨범은 살짝 솟음 (실제로 판을 고를 때 손끝으로 들어 올려 보듯), 판마다 아주 조금씩 기울고 앞뒤가 달라 책처럼 반듯하지 않게
+            let lift: Float = i == hoverSlot ? 0.016 * hoverAmt : 0
+            let h = UInt32(truncatingIfNeeded: i &* 2654435761)
+            let lean = (Float(h % 1000) / 1000 - 0.5) * 0.012
+            let dz = (Float((h >> 10) % 1000) / 1000 - 0.5) * 0.006
+            e.position = SIMD3<Float>((x0 + x1) / 2, Self.wallT + Self.sleeveS / 2 + 0.0005 + lift, dz)
+            e.orientation = simd_quatf(angle: lean, axis: [0, 0, 1])
             e.scale = SIMD3<Float>((x1 - x0) / Self.spineT, 1, 1)
         }
     }
@@ -1323,50 +1387,71 @@ final class ListeningRoom {
     }
 
     // MARK: 손가락으로 랙 만지기
-    /// 등에 손가락이 닿은 채 (한 손씩): 시작 때, 시작 자리 x, 그때 넘김, 옆으로 움직였는지, 빠르기 재기
-    private struct Touch { var t0: Float; var x0: Float; var off0: Float; var moved: Bool; var trail: [(Float, Float)] }
+    /// 등에 손가락이 닿은 채 (한 손씩): 시작 때, 시작 자리 x(다듬은), 그때 넘김, 옆으로 쓸었는지, 빠르기 재기, 닿을 때 가리킨 앨범
+    private struct Touch { var t0: Float; var x0: Float; var off0: Float; var moved: Bool; var trail: [(Float, Float)]; var slot: Int }
     private var touches: [Int: Touch] = [:]
-    private var pokeX: Float?
+    private var tipX: [Int: Float] = [:]                    // 손마다 다듬은 손가락 x (손 추적 떨림을 걸러 냄)
+    private var hoverSlot: Int?                             // 손가락이 가리키는 앨범 (그 등이 살짝 솟음)
+    private var hoverAmt: Float = 0
+    private var shownLift: Float = -1
 
-    /// 검지 끝 (두 손, 저장 좌표 — 손을 쥐고 있으면 nil). 등 앞면에 닿으면: 옆으로 쓸면 넘기고(손가락과 1:1), 그대로 뗐으면 그 앨범을 꺼냄
+    /// 검지 끝 (두 손, 저장 좌표 — 손을 쥐고 있으면 nil).
+    /// - 등 앞 5cm 안으로 가져가면 가리킨 앨범이 1.6cm 솟음 (칸 경계를 6mm 넘게 벗어나야 옆 앨범으로 — 떨림에 왔다갔다 하지 않게)
+    /// - 등을 누르듯 닿은 채(앞면 4mm 안, 떼는 건 2.2cm 밖으로) 옆으로 2.5cm 넘게 쓸면 넘기기 (손가락과 1:1), 그 전엔 넘기지 않음
+    /// - 쓸지 않고 1초 안에 떼면 그 앨범을 꺼냄
     func touch(_ tips: [SIMD3<Float>?]) {
         let front = (Self.sleeveS - 0.01) / 2
         var near: Float? = nil
         for k in tips.indices {
-            guard let tp = tips[k], phase != .setting, phase != .ejecting else { endTouch(k); continue }
+            guard let tp = tips[k], phase != .setting, phase != .ejecting else { endTouch(k); tipX[k] = nil; continue }
             let p = rack.convert(position: tp, from: root)
-            let inX = abs(p.x) < rackIn / 2, inY = p.y > Self.wallT + 0.01 && p.y < Self.wallT + Self.sleeveS + 0.02
-            if inX && inY && p.z < front + 0.045 && p.z > front - 0.06 { near = p.x }
-            let contact = inX && inY && p.z < front + 0.01 && p.z > -Self.rackD / 2
+            let x = tipX[k].map { $0 + (p.x - $0) * 0.45 } ?? p.x
+            tipX[k] = x
+            let inX = abs(x) < rackIn / 2 + 0.01, inY = p.y > Self.wallT && p.y < Self.wallT + Self.sleeveS + 0.03
+            if inX && inY && p.z < front + 0.05 && p.z > front - 0.08 { near = x }
+            let was = touches[k] != nil
+            let contact = inX && inY && p.z > -Self.rackD / 2 && p.z < front + (was ? 0.022 : 0.004)
             guard contact else { endTouch(k); continue }
             if var c = touches[k] {
-                if abs(p.x - c.x0) > 0.012 { c.moved = true }
+                if !c.moved && abs(x - c.x0) > 0.025 { c.moved = true; c.x0 = x; c.off0 = offset; hoverSlot = nil }
                 if c.moved {
-                    offset = max(-0.02, min(maxOffset + 0.02, c.off0 - (p.x - c.x0)))
+                    offset = max(-0.02, min(maxOffset + 0.02, c.off0 - (x - c.x0)))
                     layoutSpines()
                 }
                 c.trail.append((t, offset))
                 while let f = c.trail.first, t - f.0 > 0.12 { c.trail.removeFirst() }
                 touches[k] = c
             } else {
-                touches[k] = Touch(t0: t, x0: p.x, off0: offset, moved: false, trail: [(t, offset)])
+                let slot = hoverSlot ?? slotAt(x)
+                touches[k] = Touch(t0: t, x0: x, off0: offset, moved: false, trail: [(t, offset)], slot: slot)
                 vel = 0
             }
         }
         dragging = touches.values.contains { $0.moved }
-        if (near == nil) != (pokeX == nil) || (near != nil && pokeX != nil && abs(near! - pokeX!) > Self.spineT * 0.5) {
-            pokeX = near
-            layoutSpines()
+        // 가리킨 앨범 (넘기는 중엔 없음)
+        var hs = hoverSlot
+        if dragging || near == nil {
+            hs = nil
+        } else if let x = near {
+            let cur = slotAt(x)
+            if let h = hs {
+                let cx = slotX(h)
+                if abs(x - cx) > Self.spineT / 2 + 0.006 { hs = cur }     // 칸 경계를 6mm 넘게 벗어나야 바꿈 (손 떨림에 왔다갔다 하지 않게)
+            } else {
+                hs = cur
+            }
         }
+        if hs != hoverSlot { hoverSlot = hs; hoverAmt = 0 }
     }
+
+    private func slotAt(_ x: Float) -> Int { Int(((x + rackIn / 2 + offset) / Self.spineT).rounded(.down)) }
 
     private func endTouch(_ k: Int) {
         guard let c = touches.removeValue(forKey: k) else { return }
         if c.moved {
             if let a = c.trail.first, let b = c.trail.last, b.0 - a.0 > 0.03 { vel = max(-0.8, min(0.8, (b.1 - a.1) / (b.0 - a.0))) }
-        } else if t - c.t0 < 0.9 {
-            let i = Int(((c.x0 + rackIn / 2 + offset) / Self.spineT).rounded(.down))
-            pick(i)
+        } else if t - c.t0 < 1.0 {
+            pick(c.slot)
         }
         dragging = touches.values.contains { $0.moved }
     }
@@ -1506,7 +1591,6 @@ final class ListeningRoom {
         disc.transform = Transform(scale: SIMD3<Float>(1, 1, 1), rotation: simd_quatf(angle: 0, axis: [0, 1, 0]),
                                    translation: SIMD3<Float>(0, Self.recY - 0.087 - 0.001, 0))
         onPlatter = true
-        sheen?.isEnabled = true
         Sfx.play("lp_click", in: base, at: spindleB, gain: -20)
         sleeveMove.go([.init(to: standPose(), dur: 0.6, arc: 0.03, done: { [weak self] in self?.phase = .ready })])
     }
@@ -1583,7 +1667,6 @@ final class ListeningRoom {
         ejectWait = false
         onPlatter = false
         flipped = false
-        sheen?.isEnabled = false
         // 판을 base 로 (지금 보이는 자리 그대로)
         let W = disc.transformMatrix(relativeTo: base)
         disc.removeFromParent()
@@ -1694,7 +1777,7 @@ final class ListeningRoom {
 
     /// 바늘이 판에 닿음
     private func touchdown() {
-        Sfx.play("lp_drop", in: base, at: spindleB + SIMD3<Float>(0.1, 0.02, 0.05), gain: -18)
+        Sfx.play("lp_drop", in: base, at: spindleB + SIMD3<Float>(0.1, 0.02, 0.05), gain: -11)
         startCrackle()
         if playOnTouch {
             if !queued { prepareQueue() }
@@ -1709,7 +1792,7 @@ final class ListeningRoom {
               let r = try? AudioFileResource.load(contentsOf: u, withName: nil, configuration: .init(loadingStrategy: .preload, shouldLoop: true)) else { return }
         let e = Entity()
         var sa = SpatialAudioComponent()
-        sa.gain = -38
+        sa.gain = -27
         sa.distanceAttenuation = .rolloff(factor: 1.5)
         e.components.set(sa)
         e.position = spindleB + SIMD3<Float>(0.05, 0.02, 0)
@@ -1741,6 +1824,7 @@ final class ListeningRoom {
         // 방 밖으로 나가면 (방음된 방: 문을 나서면 소리가 끊김) 바늘을 들어 멈춤
         if !here && (armMode == .track || armMode == .cue) { stop() }
         tickRack(dt)
+        tickNote()
         sleeveMove.tick(dt)
         discMove.tick(dt)
         switch phase {
@@ -1766,8 +1850,17 @@ final class ListeningRoom {
         if platterAngle < -2 * .pi { platterAngle += 2 * .pi }
         platter.orientation = simd_quatf(angle: platterAngle, axis: [0, 1, 0])
         let on = motor || spin > 0.2
+        if motor != motorWas {
+            motorWas = motor
+            Sfx.play(motor ? "lp_motor_on" : "lp_motor_off", in: base, at: spindleB + SIMD3<Float>(0, -0.02, 0), gain: motor ? -15 : -17)
+        }
+        // 재생 중 가끔 먼지 '톡' (판마다 다른 자리, 1분에 열 번 남짓)
+        if armMode == .track && spin > Self.rpm * 0.9 && Float.random(in: 0..<1) < dt * 0.17 {
+            Sfx.play("lp_pop\(Int.random(in: 1...3))", in: base, at: spindleB + SIMD3<Float>(0.08, 0.02, 0.04), gain: Double.random(in: -30 ... -22))
+        }
         if let l = ledOn { l.isEnabled = true; setGlow(l, on ? SIMD3<Float>(1.0, 0.3, 0.12) : SIMD3<Float>(0.04, 0.01, 0.01)) }
         if let l = strobeLight { setGlow(l, on ? SIMD3<Float>(1.0, 0.18, 0.08) : SIMD3<Float>(0.04, 0.01, 0.01)) }
+        if let g = sheen, g.isEnabled != on { g.isEnabled = on }
         // 놓을 자리 미리 보기 (자켓을 쥐고 플레이어 위 — 놓으면 얹히는 곳)
         if let g = ghost {
             let show = phase == .held && overPlayer
@@ -1793,6 +1886,10 @@ final class ListeningRoom {
     }
 
     private func tickRack(_ dt: Float) {
+        let ha = hoverSlot == nil ? 0 : min(1, hoverAmt + dt * 6)
+        hoverAmt = ha
+        let lift = hoverSlot == nil ? 0 : ha
+        if abs(lift - shownLift) > 0.01 { shownLift = lift; layoutSpines() }
         guard !dragging else { return }
         if abs(vel) > 0.001 {
             offset += vel * dt
@@ -1875,9 +1972,10 @@ final class ListeningRoom {
         case .cue:
             switch armStep {
             case 0:
-                if liftTo(up, down: false) { armStep = 1; Sfx.play("lp_lift", in: base, at: tp(SIMD3<Float>(0.1, 0.13, 0)), gain: -24) }
+                if !cueSounded { cueSounded = true; Sfx.play("lp_cue_up", in: base, at: cueAt, gain: -14) }
+                if liftTo(up, down: false) { armStep = 1; cueSounded = false; Sfx.play("lp_lift", in: base, at: tp(SIMD3<Float>(0.1, 0.13, 0)), gain: -16) }
             case 1:
-                if swing(Self.phiFor(armR)) && spin > Self.rpm * 0.85 { armStep = 2 }
+                if swing(Self.phiFor(armR)) && spin > Self.rpm * 0.85 { armStep = 2; Sfx.play("lp_cue_down", in: base, at: cueAt, gain: -14) }
             default:
                 _ = swing(Self.phiFor(armR))
                 if liftTo(0, down: true) { armMode = .track; touchdown() }
@@ -1889,7 +1987,8 @@ final class ListeningRoom {
             switch armStep {
             case 0:
                 stopCrackle()
-                if liftTo(up, down: false) { armStep = 1; Sfx.play("lp_lift", in: base, at: tp(SIMD3<Float>(0.1, 0.13, 0)), gain: -24) }
+                if !cueSounded { cueSounded = true; Sfx.play("lp_cue_up", in: base, at: cueAt, gain: -14) }
+                if liftTo(up, down: false) { armStep = 1; cueSounded = false; Sfx.play("lp_lift", in: base, at: tp(SIMD3<Float>(0.1, 0.13, 0)), gain: -16) }
             case 1:
                 if swing(.pi / 2) { armStep = 2 }
             default:

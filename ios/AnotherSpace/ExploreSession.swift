@@ -2111,8 +2111,10 @@ final class ExploreSession {
                 if let p = ListeningRoom.plan(L: L, room: current, height: { v.heightAt($0) },
                                                        free: { [unowned self] q, r in self.catFree(q, L, rooms, r: r, wallR: 0.02) },
                                                        head: hs, allowVirtual: allowVirtual) {
+                    let cur = current
                     let m = ListeningRoom(plan: p, look: rm.lookMode, tint: worlds[current]?.tint ?? SIMD3<Float>(1, 1, 1), roomId: current,
-                                          floorY: L.floorY, ground: { [weak v] q in L.floorY + (v?.heightAt(L.plane(q.x, q.z)) ?? 0) })
+                                          floorY: L.floorY, ground: { [weak v] q in L.floorY + (v?.heightAt(L.plane(q.x, q.z)) ?? 0) },
+                                          inRoom: { q in let a = L.at(x: q.x, z: q.z); return a.room == cur && a.wall > 0.03 })
                     spaceRoot.addChild(m.root)
                     // 손으로 옮겨 둔 기기 자리 (공간·방마다 저장)
                     if let a = UserDefaults.standard.array(forKey: lpUnitsKey(current)) as? [Float] { m.applyUnitPoses(a) }
