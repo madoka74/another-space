@@ -858,6 +858,8 @@ final class ListeningRoom {
             return Tex.unlit(n, tint: c * tint * s * k)
         case .metal(let c, let r):
             if look == .line { return Ink.paper(0) }
+            // 흑백: 빛 받는 금속은 방(현실)의 색을 그대로 비춰 앰프 앞판·플레이어가 컬러로 보였음 → 빛 안 받는 회색
+            if look == .mono { return UnlitMaterial(color: Tex.color(c * k * (0.95 - r * 0.3))) }
             var pm = PhysicallyBasedMaterial()
             pm.baseColor = .init(tint: Tex.color(c * k))
             pm.roughness = .init(scale: r)
@@ -1275,10 +1277,10 @@ final class ListeningRoom {
         lens.orientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: -sd)
         strobeLight = lens
         // 스트로브 등이 비추는 곳: 판 위가 아니라 플래터 옆면(점 무늬) 한 자리만 붉게 — 돌 때만
-        if look != .line, let g = Tex.get("glow", color: true), let mk = Tex.get("glow_a", raw: true) {
+        if look != .line, let g = Tex.get("glow", color: look == .color), let mk = Tex.get("glow_a", raw: true) {
             var m = UnlitMaterial(color: .white)
             var tp = MaterialParameters.Texture(g); tp.sampler = Tex.clamp
-            m.color = .init(tint: UIColor(red: 1, green: 0.25, blue: 0.12, alpha: 1), texture: tp)
+            m.color = .init(tint: Tex.color(SIMD3<Float>(1, 0.25, 0.12)), texture: tp)
             var mp = MaterialParameters.Texture(mk); mp.sampler = Tex.clamp
             m.blending = .transparent(opacity: .init(scale: 0.55, texture: mp))
             m.writesDepth = false

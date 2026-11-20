@@ -774,6 +774,24 @@ final class VoxelWorld {
         return out
     }
 
+    /// 진단 (0.5.80, 선 그림 방의 회색 가구 원인 찾기): 실제로 방 r 안에 있는 보이는 가구 칸 중 다른 방(테마)으로 칠하는 칸 수 —
+    /// 방마다 (알아낸 기둥, 손으로 고친 상자)
+    func foreignCells(in r: Int) -> [Int: (found: Int, edited: Int)] {
+        var out: [Int: (found: Int, edited: Int)] = [:]
+        for k in Set(cols.keys).union(editH.keys) {
+            let (u, v) = Self.uv(k)
+            guard shownH(u, v) > 0 else { continue }
+            let p = L.flat(SIMD2<Float>((Float(u) + 0.5) * Vox.size, (Float(v) + 0.5) * Vox.size))
+            guard L.at(x: p.x, z: p.y).room == r else { continue }
+            let a = roomAt(u, v)
+            guard a != r else { continue }
+            var c = out[a] ?? (0, 0)
+            if editH[k] != nil { c.edited += 1 } else { c.found += 1 }
+            out[a] = c
+        }
+        return out
+    }
+
     /// 방 r 의 가구 재질만 다시 입힘 (음악감상실 조명이 어두워지거나 밝아질 때)
     func remat(room r: Int) {
         for (c, mks) in entMats where mks.contains(where: { $0 / 4 == r }) {

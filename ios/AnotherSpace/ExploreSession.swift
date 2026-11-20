@@ -97,6 +97,9 @@ private struct ExploreHud: View {
             if let m = s.message {
                 Text(m).font(.headline).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 360, alignment: .leading)
             }
+            if s.hudMenu, let dg = s.furnDiag {
+                Text(dg).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 360, alignment: .leading)
+            }
             if s.hudMenu {
                 HStack(spacing: 14) {
                     if s.room != nil {
@@ -382,6 +385,8 @@ private struct ThemePanel: View {
 final class ExploreSession {
     var room: RoomRec?
     var message: String? = nil
+    /// 진단 (선 그림 방 메뉴판): 이 방 가구 중 다른 방 테마로 칠한 칸
+    var furnDiag: String? = nil
     /// 불러오는 중 진행 막대 (0~1, 없으면 숨김) — 탐험 시작·테마 바꾸기. 글 설명 대신 막대가 0→100% 차오름
     var loadProgress: Double? = 0
     var themeOpen = false
@@ -2371,7 +2376,7 @@ final class ExploreSession {
             }
             return nil
         }, arts: arts, music: lr?.musicOn ?? false, focus: lr?.focusXZ)
-        b.setLight(lr?.level ?? 1)
+        b.setLight(lr == nil || lr?.look == .line ? 1 : lr!.level)      // 선 그림은 종이 그대로 (방 가구·벽도 선 그림에선 어두워지지 않음)
     }
 
     /// 카페에서 앉을 만한 자리 (저장 좌표 xz = 엉덩이 자리, 바라보는 쪽, 앉는 면 높이).
@@ -3742,6 +3747,18 @@ final class ExploreSession {
             return
         }
         guard !keyInView() else { return }
+        furnDiag = nil
+        if let r = room, r.lookMode == .line, let v = vox, let d = data {
+            let f = v.foreignCells(in: r.id)
+            if f.isEmpty {
+                furnDiag = "진단: 이 방 가구는 모두 이 방(선 그림)으로 칠함"
+            } else {
+                furnDiag = "진단: 이 방 가구 중 다른 방으로 칠한 칸 — " + f.sorted { $0.key < $1.key }.map { k, c in
+                    let o = d.rec.room(k)
+                    return "\(o?.name ?? "방 \(k)")(\(o?.lookMode.label ?? "?")) 알아낸 \(c.found)·고친 \(c.edited)"
+                }.joined(separator: ", ")
+            }
+        }
         hudMenu = true
         menuShownAt = t
         themeOpen = false

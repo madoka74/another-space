@@ -1569,7 +1569,7 @@ final class RoomWorld {
     /// 음악감상실 천장: 짙은 나무 살 흡음 천장 (막힘 — 하늘 창 없음) + 1.2m 격자의 작은 매입 조명, 그 아래 바닥에 은은한 빛 웅덩이
     private func addMusicCeiling(_ rects: [PRect], _ L: Layout, floorY: Float, y: Float) {
         let tk = Worlds.safe(tint * shades[2] * 0.95, min: 0.3)
-        if let m = Self.flatMesh(rects, L, y: y, tile: 1.2) {
+        if let m = Self.flatMesh(rects, L, y: y, tile: 1.2, roomUV: true) {
             let e = ModelEntity(mesh: m, materials: [Tex.unlit("acoustic_ceil", tint: tk)])
             local.addChild(e)
             tinted.append((e, "acoustic_ceil", tk, false))
@@ -4065,13 +4065,15 @@ final class RoomWorld {
 
     // MARK: 그물 만들기
     /// 방 칸 직사각형들로 평평한 판 (위아래 양면, 무늬는 저장 좌표 기준으로 tile m마다 반복)
-    static func flatMesh(_ rects: [PRect], _ L: Layout, y: Float, tile: Float) -> MeshResource? {
+    /// roomUV: 무늬를 방 축(평면 좌표)에 맞춤 — 결이 있는 무늬(천장 나무 살 등)가 방에 비스듬히 놓이지 않게
+    static func flatMesh(_ rects: [PRect], _ L: Layout, y: Float, tile: Float, roomUV: Bool = false) -> MeshResource? {
         guard !rects.isEmpty else { return nil }
         var g = Geo()
         for r in rects {
-            let c = [L.flat(r.0), L.flat(SIMD2<Float>(r.1.x, r.0.y)), L.flat(r.1), L.flat(SIMD2<Float>(r.0.x, r.1.y))]
+            let q = [r.0, SIMD2<Float>(r.1.x, r.0.y), r.1, SIMD2<Float>(r.0.x, r.1.y)]
+            let c = q.map { L.flat($0) }
             let p = c.map { SIMD3<Float>($0.x, y, $0.y) }
-            let u = c.map { $0 / tile }
+            let u = (roomUV ? q : c).map { $0 / tile }
             g.quad(p[0], p[1], p[2], p[3], u[0], u[1], u[2], u[3])
         }
         return g.mesh("flat")
