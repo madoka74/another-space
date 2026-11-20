@@ -1049,6 +1049,35 @@ final class ListeningRoom {
         ampAt0 = find(ampAt0, ampH, within: 0.35) ?? find(ampAt0, ampH, within: 1.6) ?? settle(ampAt0, ampH)
     }
 
+    /// 판이 돌며 음악이 나오는 중 (곡을 넘기려 바늘이 들린 동안도 — 블랭키씨가 앉아 감상)
+    var musicOn: Bool { onPlatter && (armMode == .track || (armMode == .cue && playOnTouch)) }
+
+    /// 턴테이블 자리 (저장 좌표 xz — 블랭키씨가 바라봄)
+    var focusXZ: SIMD2<Float>? {
+        guard let e = units.first else { return nil }
+        let p = e.position(relativeTo: root)
+        return SIMD2<Float>(p.x, p.z)
+    }
+
+    /// 기기 바닥 넓이(+pad) 안인지 (저장 좌표 xz) — 바닥에 둔 앰프 등은 가구 블록에 없으므로 블랭키씨가 지나가지 않게
+    func occupies(_ q: SIMD2<Float>, pad: Float) -> Bool {
+        for (k, e) in units.enumerated() where k < unitHalf.count {
+            let h = unitHalf[k]
+            let l = e.convert(position: SIMD3<Float>(q.x, e.position(relativeTo: root).y, q.y), from: root)
+            if abs(l.x) < h.x + pad && abs(l.z) < h.y + pad { return true }
+        }
+        return false
+    }
+
+    /// 기기 둘레 (저장 좌표 xz, 반지름) — 앉을 자리 고를 때 기기를 둔 가구 윗면은 빼려고
+    var footprints: [(SIMD2<Float>, Float)] {
+        units.enumerated().compactMap { k, e in
+            guard k < unitHalf.count else { return nil }
+            let p = e.position(relativeTo: root)
+            return (SIMD2<Float>(p.x, p.z), simd_length(unitHalf[k]))
+        }
+    }
+
     /// 랙 안쪽 길이 (저장 — 다음에 와도 같은 길이)
     var rackLength: Float { rackIn }
 

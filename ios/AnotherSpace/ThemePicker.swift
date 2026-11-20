@@ -80,7 +80,7 @@ struct ThemePicker: View {
             pick()
         } label: {
             VStack(spacing: 4) {
-                PlaceIcon(id: it.id, symbol: LookMode(rawValue: it.id)?.icon, size: 26)
+                PlaceIcon(id: it.id, symbol: LookMode(rawValue: it.id)?.icon, size: 26, time: room.time, weather: room.weather)
                 Text(it.label).font(.caption).lineLimit(1).minimumScaleFactor(0.65)      // '음악감상실'처럼 긴 이름도 한 줄에
                     .padding(.horizontal, 2)
             }

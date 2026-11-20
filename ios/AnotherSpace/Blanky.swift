@@ -638,6 +638,34 @@ final class BlankyFigure {
         apply(Pose())
     }
 
+    /// 방 조명에 맞춰 어둡게 (음악감상실 — 방·가구와 같이). 배 속 빛은 그대로 (스스로 빛남)
+    private var dimBase: [ObjectIdentifier: [RealityKit.Material]] = [:]
+    private var dimNow: Float = 1
+    func dim(_ k: Float) {
+        guard abs(k - dimNow) > 0.01 else { return }
+        dimNow = k
+        let skip = Set(orbs.map { ObjectIdentifier($0.e) })
+        func walk(_ e: Entity) {
+            if skip.contains(ObjectIdentifier(e)) { return }
+            if let m = e as? ModelEntity, var mc = m.model {
+                let id = ObjectIdentifier(m)
+                let base = dimBase[id] ?? mc.materials
+                dimBase[id] = base
+                mc.materials = base.map { mt in
+                    guard var u = mt as? UnlitMaterial else { return mt }
+                    var r: CGFloat = 0, gg: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                    u.color.tint.getRed(&r, green: &gg, blue: &b, alpha: &a)
+                    let q = CGFloat(k)
+                    u.color.tint = UIColor(red: r * q, green: gg * q, blue: b * q, alpha: a)
+                    return u
+                }
+                m.model = mc
+            }
+            for ch in e.children { walk(ch) }
+        }
+        walk(root)
+    }
+
     private func part(_ m: MeshResource, _ mat: RealityKit.Material, _ parent: Entity, ink: Bool = true) {
         let e = ModelEntity(mesh: m, materials: [mat])
         parent.addChild(e)
@@ -1411,6 +1439,8 @@ final class BlankyCrowd {
 /// 지금 방 하나에 1명 (ExploreSession 이 지금 방이 카페·도시·전시관일 때 만듦). 키는 방 크기·천장에 맞춤.
 /// - 카페: 앉을 만한 가구(윗면 35~62cm, 앞이 바닥)에 앉아 커피를 마시거나 책을 읽음. 앉을 데가 없으면 커피를 들고 서성임
 /// - 도시: 방 안을 서성임 / 전시관: 그림 앞에 서서 감상하고 다른 그림으로
+/// - 음악감상실: 음악이 없으면 전시관처럼 천천히 거닒. 재생이 시작되면(1.5초 이어짐) 앉을 자리(카페와 같은 기준, 턴테이블 쪽을 보는 자리 먼저)로
+///   천천히 걸어가 돌아서서 앉아 감상, 음악이 멎으면(4초 — 곡 넘김에 들썩이지 않게) 일어나 다시 거닒. 앉을 데가 없으면 턴테이블 쪽을 보고 선 채 감상
 /// 처음 나타나는 자리는 내 시야 밖. 걷는 길은 동물과 같은 길찾기(PetNav — 가구·벽을 돌아서), 내 곁 70cm 안이면 멈춰서 나를 봄
 @MainActor
 final class BlankyIndoor {
@@ -1448,6 +1478,17 @@ final class BlankyIndoor {
     private var stopT: Float = 0
     private(set) var placed = false
     private var wantSit: Bool?
+    // 음악감상실
+    typealias Seat = (p: SIMD2<Float>, dir: SIMD2<Float>, h: Float)
+    private var mWant = false, mOnT: Float = 0, mOffT: Float = 0
+    private var mGo: Seat?                        // 앉으러 가는 자리
+    private var mSeat: Seat?                      // 앉는 중·앉음·일어나는 중인 자리
+    private var mAlign = false                    // 자리 앞에 와서 앉을 쪽으로 돌아서는 중
+    private var sitK: Float = 0                   // 0 선 채 ↔ 1 앉음
+    private var sitV: Float = 0                   // +1 앉는 중, -1 일어나는 중
+    private var mStand = false                    // 앉을 데가 없어 선 채 감상
+    private var mRetry: Float = 0
+    private var mFocus: SIMD2<Float>?
 
     /// area: 방 넓이(m²), ceil: 천장 높이(m)
     init(roomId: Int, place: String, look: LookMode, tint: SIMD3<Float>, floorY: Float, ceil: Float, area: Float, seed: UInt64) {
@@ -1461,6 +1502,9 @@ final class BlankyIndoor {
     }
 
     func remove() { root.removeFromParent() }
+
+    /// 방 밝기 (음악감상실 조명 — 1 보통)
+    func setLight(_ k: Float) { fig?.dim(k) }
 
     private func make() -> BlankyFigure? {
         if let f = fig { return f }
@@ -1479,15 +1523,34 @@ final class BlankyIndoor {
     }
 
     /// seats: 카페에서 앉을 만한 자리 (저장 좌표 xz, 바라보는 쪽, 앉는 면 높이), sample: 이 방 안 아무 자리, arts: 걸린 그림 (가운데, 앞쪽)
+    /// music: 음악감상실에서 판이 돌며 음악이 나오는 중, focus: 턴테이블 자리 (음악감상실)
     func tick(_ dt: Float, _ c: HomeCat.Ctx, seats: [(SIMD2<Float>, SIMD2<Float>, Float)], sample: () -> SIMD2<Float>?,
-              arts: [(SIMD3<Float>, SIMD3<Float>)]) {
+              arts: [(SIMD3<Float>, SIMD3<Float>)], music: Bool = false, focus: SIMD2<Float>? = nil) {
         t += dt
         let me = SIMD2<Float>(c.head.x, c.head.z)
+        mFocus = focus
+        if place == "music" {
+            if music { mOnT += dt; mOffT = 0 } else { mOffT += dt; mOnT = 0 }
+            if mOnT > 1.5 { mWant = true } else if mOffT > 4 { mWant = false }
+        }
         if !placed {
             // 내 시야 밖에서 나타남 (눈앞에서 갑자기 생기지 않게)
             // 카페: 셋 중 둘은 빈자리에 앉고, 하나는 커피를 들고 서성임 (늘 같은 모습이 되지 않게)
             if wantSit == nil { wantSit = Int.random(in: 0..<3, using: &g) != 0 }
-            if place == "cafe", !seats.isEmpty, wantSit == true {
+            if place == "music", music, !seats.isEmpty {
+                // 이미 음악이 나오는 중에 들어오면 처음부터 (내 시야 밖) 자리에 앉아 감상 중
+                let ok = seats.filter { !HomeCat.inView($0.0, c) && simd_distance($0.0, me) > 1.2 }
+                if let s = ok.randomElement(using: &g) {
+                    mSeat = (s.0, s.1, s.2)
+                    sitK = 1
+                    mWant = true
+                    mOnT = 2
+                    pos = s.0
+                    yaw = atan2(s.1.x, s.1.y)
+                }
+            }
+            if mSeat != nil {
+            } else if place == "cafe", !seats.isEmpty, wantSit == true {
                 let ok = seats.filter { !HomeCat.inView($0.0, c) && simd_distance($0.0, me) > 1.0 }
                 guard let s = ok.randomElement(using: &g) else { return }
                 seat = (s.0, s.1, s.2)
@@ -1514,6 +1577,8 @@ final class BlankyIndoor {
         var p: BlankyFigure.Pose
         if let s = seat {
             p = seatedPose(s, dt)
+        } else if place == "music", let mp = musicStep(dt, c, me, seats) {
+            p = mp
         } else {
             var walking = false
             // 내 곁 1.2m 안으로는 다가오지 않음 (고개를 돌리다 바로 옆에 서 있으면 놀람) → 멈춰서 나를 보고, 다음엔 나와 먼 곳으로
@@ -1554,16 +1619,18 @@ final class BlankyIndoor {
                         let sp: Float = 0.36 * max(0.35, cos(min(abs(diff), 1.2)))
                         let stepLen = min(d, sp * dt)
                         var np = pos + dir * stepLen
+                        // 앉을 자리 앞 마지막 몇 걸음은 가구 곁으로 곧장 (앉는 면 모서리 앞 20cm쯤에 섬 — 지나갈 길 기준으로는 막힌 곳)
+                        let lastLeg = mGo != nil && path.count == 1
                         // 길(칸 가운데를 이은 선)이 가구 모서리를 살짝 스치면 그 한 걸음만 막힘 → 서서 길을 다시 찾지 않고
                         // 옆으로 조금(20~60°) 비켜 디딤. 0.5.51까지는 바로 멈추고 다시 찾다 포기해 구석에서 우왕좌왕했음
-                        if !c.pass(np) && c.pass(pos) {
+                        if !lastLeg && !c.pass(np) && c.pass(pos) {
                             for k: Float in [0.35, -0.35, 0.7, -0.7, 1.05, -1.05] {
                                 let cs = cos(k), sn = sin(k)
                                 let d2 = SIMD2<Float>(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs)
                                 if c.pass(pos + d2 * stepLen) { np = pos + d2 * stepLen; break }
                             }
                         }
-                        if (c.pass(np) || !c.pass(pos)) && stuckT < 2.5 {
+                        if (lastLeg || c.pass(np) || !c.pass(pos)) && stuckT < 2.5 {
                             pos = np
                             phase += 2 * .pi * stepLen / (0.62 * H)
                         } else if replans < 2, let pth = HomeCat.plan(from: pos, to: tg, reach: 0.12, c), !pth.isEmpty {
@@ -1585,6 +1652,7 @@ final class BlankyIndoor {
             }
             blend = min(1, max(0, blend + (walking ? dt : -dt) * 2.5))
             p = BlankyFigure.Pose.mix(BlankyFigure.idle(t: t), BlankyFigure.walk(phase, t: t), blend)
+            if place == "music" && mWant { wait = max(wait, 1) }           // 음악이 나오는 동안엔 거닐러 가지 않음 (앉으러 감)
             if place == "gallery" && !walking && art >= 0 {
                 // 그림 감상: 팔은 편하게 늘어뜨리고 그림 높이를 봄, 고개(몸)를 천천히 갸웃
                 p.headPitch = artLook + 0.03 * sin(t * 0.2)
@@ -1647,10 +1715,158 @@ final class BlankyIndoor {
             let d = max(0.5, simd_distance(SIMD2<Float>(c.x, c.z), pos))
             artLook = -atan2(c.y - eye, d) * 0.9
             wait = Float.random(in: 10...22, using: &g)
+        } else if place == "music", let s = mGo {
+            face = nil
+            mAlign = true                                                  // 자리 앞: 앉을 쪽(자리 등지고)으로 돌아섬
+            _ = s
         } else {
             face = nil
-            wait = Float.random(in: 2...6, using: &g)
+            wait = place == "music" ? Float.random(in: 3...8, using: &g) : Float.random(in: 2...6, using: &g)
         }
+    }
+
+    // MARK: 음악감상실 — 앉으러 가기·앉기·일어나기
+    /// 앉은 자세에서 발이 놓이는 앞 거리 (키 1 기준, 엉덩이 마디에서): 앉기 전 이 자리(엉덩이 바로 아래 발)에 서서, 발을 그대로 둔 채 엉덩이를 뒤로·아래로
+    private func footSeat(_ s: Seat) -> Float {
+        let sp = BlankyFigure.sit(seat: s.h / H + BlankyMesh.sitOn, foot: 0.36 / H, t: 0)
+        let a = sp.leg[0].x, b = sp.leg[0].z
+        return BlankyMesh.thigh * sin(a) + BlankyMesh.shin * sin(a - b)
+    }
+    private func standSpot(_ s: Seat) -> SIMD2<Float> { s.p + s.dir * footSeat(s) * H }
+
+    /// 감상하며 앉은 자세: 두 손은 무릎에, 천천히 몸·고개가 음악에 맞춰 흔들림, 가끔 오른손이 무릎을 톡톡
+    private func listenPose(_ s: Seat) -> BlankyFigure.Pose {
+        var p = BlankyFigure.sit(seat: s.h / H + BlankyMesh.sitOn, foot: 0.36 / H, t: t)
+        p.seatY = s.h / H
+        p.seatEdge = 0.15 / H
+        let tap = BK.bump(t.truncatingRemainder(dividingBy: 23), 6, 7, 13, 14)
+        BlankyFigure.setArm(&p, 0, BlankyFigure.armKnee)
+        BlankyFigure.setArm(&p, 1, BlankyFigure.armKnee + SIMD4<Float>(0, 0, 0.12 * tap * max(0, sin(t * 4.4)), 0))
+        p.lean = 0.04 + 0.03 * sin(t * 0.5)
+        p.headPitch = 0.05 + 0.05 * sin(t * 2.3) * (0.4 + 0.6 * tap) + 0.04 * sin(t * 0.13)
+        p.headRoll = 0.1 * sin(t * 0.37)
+        p.headYaw = 0.12 * sin(t * 0.07)
+        return p
+    }
+
+    /// 앉기·일어서기 (k: 0 섬 → 1 앉음): 발은 그 자리에 두고, 무릎을 굽히며 엉덩이를 뒤로·아래로(다리 길이로 풂),
+    /// 몸은 앞으로 숙여 무게를 싣다가 앉으면서 펴짐. 엉덩이는 내려가기만 해서 앉는 면 위를 지날 땐 늘 면보다 높음(파묻히지 않음).
+    /// 끝 15%는 앉은 자세와 섞어 이어 붙임
+    private func transPose(_ s: Seat, _ k: Float) -> (BlankyFigure.Pose, SIMD2<Float>) {
+        let sitP = listenPose(s)
+        let e = k * k * (3 - 2 * k)
+        let fz = footSeat(s)
+        let hs = BlankyMesh.hipY
+        let hSeat = s.h / H + BlankyMesh.sitOn
+        let z = fz * e
+        let h = hs + (hSeat - hs) * e
+        let (a, b) = BlankyFigure.legIK(h: h, z: z)
+        var p = BlankyFigure.Pose.mix(BlankyFigure.idle(t: t), sitP, e)
+        let bend = sin(.pi * k)
+        p.lift = h - BlankyMesh.hipY
+        p.leg[0] = SIMD3<Float>(a, 0.07 * e, b)
+        p.leg[1] = SIMD3<Float>(a, 0.07 * e, b)
+        p.lean += 0.38 * bend
+        p.headPitch += 0.1 * bend
+        p.arm[0].x += 0.25 * bend
+        p.arm[1].x += 0.25 * bend
+        p.seatY = s.h / H
+        p.seatEdge = 0.15 / H
+        if k > 0.85 { p = BlankyFigure.Pose.mix(p, sitP, (k - 0.85) / 0.15) }
+        return (p, standSpot(s) - s.dir * z * H)
+    }
+
+    /// 음악감상실 한 화면: 앉는 중·앉음·일어나는 중·돌아서는 중·선 채 감상이면 그 자세(돌려줌), 걷거나 거닐 땐 nil (보통 걷기로)
+    private func musicStep(_ dt: Float, _ c: HomeCat.Ctx, _ me: SIMD2<Float>, _ seats: [(SIMD2<Float>, SIMD2<Float>, Float)]) -> BlankyFigure.Pose? {
+        if let s = mSeat {
+            if mWant && sitV < 0 { sitV = 1 }                       // 일어나다 다시 음악 → 다시 앉음
+            if !mWant && sitV >= 0 && (sitV > 0 || sitK >= 1) { sitV = -1 }
+            if sitV != 0 { sitK += sitV * dt / (sitV > 0 ? 1.7 : 1.4) }
+            if sitK >= 1 { sitK = 1; sitV = 0 }
+            if sitK <= 0 {                                           // 다 일어섬 → 잠깐 섰다가 거닒
+                sitK = 0; sitV = 0
+                mSeat = nil
+                pos = standSpot(s)
+                face = nil
+                target = nil; path = []
+                wait = Float.random(in: 1.5...3, using: &g)
+                return BlankyFigure.idle(t: t)
+            }
+            yaw = atan2(s.dir.x, s.dir.y)
+            let (p, root) = transPose(s, sitK)
+            pos = root
+            return p
+        }
+        if mAlign, let s = mGo {
+            guard mWant else { mAlign = false; mGo = nil; return nil }
+            let want = atan2(s.dir.x, s.dir.y)
+            let diff = BK.adiff(want, yaw)
+            yaw += max(-1.4 * dt, min(1.4 * dt, diff))
+            phase += dt * 1.3                                         // 제자리에서 발을 옮겨 돌아섬
+            if abs(diff) < 0.06 {
+                mAlign = false
+                mGo = nil
+                pos = standSpot(s)
+                mSeat = s
+                sitK = 0
+                sitV = 1
+            }
+            return BlankyFigure.Pose.mix(BlankyFigure.idle(t: t), BlankyFigure.walk(phase, t: t), min(1, abs(diff) * 2) * 0.35)
+        }
+        guard mWant else {
+            mStand = false
+            if mGo != nil { mGo = nil; target = nil; path = []; wait = 0.5 }   // 앉으러 가다 음악이 멎음 → 거닐기로
+            return nil
+        }
+        if mGo != nil && target != nil { return nil }                 // 앉으러 걸어가는 중
+        mGo = nil
+        mRetry -= dt
+        if mRetry <= 0 {
+            mRetry = mStand ? 6 : 3
+            target = nil; path = []
+            if pickSeat(c, me, seats) { mStand = false; return nil }
+            mStand = true
+        }
+        guard mStand else { return nil }
+        // 선 채 감상: 턴테이블 쪽을 보고 서서 천천히 몸·고개를 흔듦 (팔은 편하게 늘어뜨림)
+        if let fo = mFocus {
+            let v = fo - pos
+            if simd_length(v) > 0.1 { yaw += max(-1.2 * dt, min(1.2 * dt, BK.adiff(atan2(v.x, v.y), yaw))) }
+        }
+        var p = BlankyFigure.idle(t: t)
+        p.headPitch = 0.05 + 0.05 * sin(t * 2.3)
+        p.side += 0.03 * sin(t * 1.15)
+        return p
+    }
+
+    /// 앉을 자리 고르기: 자리 앞(발 둘 곳)과 그 앞 35cm 가 비어 있고 내 곁 1.2m 밖. 턴테이블을 바라보는(1~4m) 자리 먼저. 길이 있으면 떠남
+    private func pickSeat(_ c: HomeCat.Ctx, _ me: SIMD2<Float>, _ seats: [(SIMD2<Float>, SIMD2<Float>, Float)]) -> Bool {
+        var cands: [(Seat, Float)] = []
+        for s0 in seats {
+            let s: Seat = (s0.0, s0.1, s0.2)
+            let st = standSpot(s)
+            guard simd_distance(st, me) > 1.2, simd_distance(s.p, me) > 1.0, c.room(st), c.free(st + s.dir * 0.35) else { continue }
+            var sc = simd_distance(st, pos) * 0.3
+            if let fo = mFocus {
+                let v = fo - s.p
+                let d = simd_length(v)
+                if d > 0.1 { sc -= simd_dot(s.dir, v / d) * 1.5 }
+                if d < 1.0 || d > 4.0 { sc += 1 }
+            }
+            cands.append((s, sc + Float.random(in: 0...0.3, using: &g)))
+        }
+        cands.sort { $0.1 < $1.1 }
+        for (s, _) in cands.prefix(6) {
+            let st = standSpot(s)
+            let ap = st + s.dir * 0.35
+            if go(ap, c, me) || go(ap, c, me, near: true) {
+                path.append(st)
+                target = st
+                mGo = s
+                return true
+            }
+        }
+        return false
     }
 
     private func planIn(_ c: HomeCat.Ctx, _ me: SIMD2<Float>, sample: () -> SIMD2<Float>?, arts: [(SIMD3<Float>, SIMD3<Float>)]) {

@@ -2315,7 +2315,7 @@ final class ExploreSession {
     private func blankyTick(_ dt: Float) {
         guard let f = fit, let L = layout, let d = data else { return }
         let rm = d.rec.room(current)
-        let here = ready && introDone && fade > 0.5 && ["cafe", "city", "gallery"].contains(rm?.place ?? "")
+        let here = ready && introDone && fade > 0.5 && ["cafe", "city", "gallery", "music"].contains(rm?.place ?? "")
         if let b = blankyIn, !here || b.roomId != current || b.place != rm?.place || b.look != rm?.lookMode {
             b.remove()
             blankyIn = nil
@@ -2341,9 +2341,11 @@ final class ExploreSession {
         let me: Set<Int> = [current]
         let v = vox
         let cur = current
+        // 음악감상실: 바닥에 둔 기기(가구 블록에 없음)도 피함
+        let lr = rm.place == "music" && listen?.roomId == current ? listen : nil
         let ctx = HomeCat.Ctx(head: hs, fwd: fwd2, gaze: gaze, floorY: L.floorY, userSpeed: speed, still: stillT, seated: seated, hands: handPts,
-                              free: { [unowned self] p in self.catFree(p, L, me, r: 0.3, wallR: 0.24) },                 // 설 곳: 팔을 늘어뜨린 몸 폭(키의 27%)보다 넉넉히
-                              pass: { [unowned self] p in self.catFree(p, L, me, r: 0.24, wallR: 0.2, swing: false) },
+                              free: { [unowned self] p in self.catFree(p, L, me, r: 0.3, wallR: 0.24) && !(lr?.occupies(p, pad: 0.3) ?? false) },   // 설 곳: 팔을 늘어뜨린 몸 폭(키의 27%)보다 넉넉히
+                              pass: { [unowned self] p in self.catFree(p, L, me, r: 0.24, wallR: 0.2, swing: false) && !(lr?.occupies(p, pad: 0.24) ?? false) },
                               top: { p in v?.flatTop(L.plane(p.x, p.y)) },
                               height: { p in v?.heightAt(L.plane(p.x, p.y)) ?? 0 },
                               room: { p in let a = L.at(x: p.x, z: p.y); return a.room != 0 && a.room == cur && a.wall > 0.06 },
@@ -2352,9 +2354,13 @@ final class ExploreSession {
         if rm.place == "cafe" && !b.placed && (blankySeats.room != current || t - blankySeats.at > 5) {
             blankySeats = (current, t, blankySeatSpots(L, taken: cafeSets[current]?.1.taken ?? []))
         }
+        // 음악감상실 앉을 자리: 카페와 같은 기준, 기기를 둔 가구 윗면은 뺌 — 5초마다 (기기를 옮기거나 가구가 더 보임)
+        if rm.place == "music" && (blankySeats.room != current || t - blankySeats.at > 5) {
+            blankySeats = (current, t, blankySeatSpots(L, taken: lr?.footprints ?? []))
+        }
         var arts: [(SIMD3<Float>, SIMD3<Float>)] = []
         if rm.place == "gallery", let w = worlds[current] { arts = w.hungArts.map { ($0.center, $0.normal) } }
-        b.tick(dt, ctx, seats: rm.place == "cafe" ? blankySeats.list : [], sample: {
+        b.tick(dt, ctx, seats: rm.place == "cafe" || rm.place == "music" ? blankySeats.list : [], sample: {
             let total = rects.reduce(Float(0)) { $0 + ($1.1.x - $1.0.x) * ($1.1.y - $1.0.y) }
             guard total > 0 else { return nil }
             var x = Float.random(in: 0..<total)
@@ -2364,7 +2370,8 @@ final class ExploreSession {
                 x -= a
             }
             return nil
-        }, arts: arts)
+        }, arts: arts, music: lr?.musicOn ?? false, focus: lr?.focusXZ)
+        b.setLight(lr?.level ?? 1)
     }
 
     /// 카페에서 앉을 만한 자리 (저장 좌표 xz = 엉덩이 자리, 바라보는 쪽, 앉는 면 높이).
