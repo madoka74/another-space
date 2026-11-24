@@ -59,11 +59,22 @@ final class LPLibrary {
     }
 
     /// 읽기·정렬·색 뽑기는 모두 메인 스레드 밖(낮은 우선순위)에서 하고, 다 된 목록만 메인에서 받음.
-    /// 0.5.81 까지는 이 일을 메인에서 해서(앨범 수천 장 정렬·색 변환) 읽는 동안 화면·블랭키씨가 멈췄음
+    /// 0.5.81 까지는 이 일을 메인에서 해서(앨범 수천 장 정렬·색 변환) 읽는 동안 화면·블랭키씨가 멈췄음.
+    /// 0.5.82 는 보관함 전체(200장씩 끝까지)를 다 읽은 뒤에야 랙에 넘겨, 앱을 켜고 바로 음악감상실에 들어가면 한참 비어 있었음 →
+    ///   ① 앱을 켤 때 지난번에 읽은 목록(기기에 저장)을 먼저 넘김 (랙이 비었을 때만)
+    ///   ② 보관함에 '최근 추가 순'으로 달라고 해 첫 묶음(60장 = 랙 앞쪽)을 받자마자 넘김
+    ///   ③ 끝까지 다 읽은 목록은 랙이 가만있을 때 바꿔 끼움(takeFresh)하고 기기에 저장 (다음 실행 때 ①)
     private func read(ask: Bool) {
         reading = true
+        let useCache = !cacheTried
+        cacheTried = true
         Task.detached(priority: .utility) {
-            let r = await LPLibrary.fetchList(ask: ask)
+            if useCache, MusicAuthorization.currentStatus == .authorized, let old = LPLibrary.loadCache(), !old.isEmpty {
+                await MainActor.run { LPLibrary.shared.early(old) }
+            }
+            let r = await LPLibrary.fetchList(ask: ask) { first in
+                await MainActor.run { LPLibrary.shared.early(first) }
+            }
             await MainActor.run {
                 let lib = LPLibrary.shared
                 lib.reading = false
@@ -81,13 +92,47 @@ final class LPLibrary {
             }
         }
     }
+    private var cacheTried = false
 
-    nonisolated private static func fetchList(ask: Bool) async -> [LPAlbum]? {
+    /// 다 읽기 전에 먼저 보일 목록 (지난번 목록·최신 첫 묶음): 랙이 비었으면 바로 채우고, 이미 있으면 첫 묶음을 앞에 두고
+    /// 나머지는 있던 목록 그대로 이어 붙여 (랙이 가만있을 때) 바꿔 끼움 — 새로 넣은 앨범이 끝까지 다 읽기 전에도 왼쪽에 보이게
+    private func early(_ list: [LPAlbum]) {
+        guard !list.isEmpty else { return }
+        if albums.isEmpty {
+            albums = list
+            state = .ready
+            version += 1
+        } else {
+            let ids = Set(list.map(\.id))
+            fresh = list + albums.filter { !ids.contains($0.id) }
+        }
+    }
+
+    nonisolated private static var cacheURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("lp-albums.json")
+    }
+
+    nonisolated private static func loadCache() -> [LPAlbum]? {
+        guard let u = cacheURL, let d = try? Data(contentsOf: u), let list = try? JSONDecoder().decode([Album].self, from: d) else { return nil }
+        return list.map(make)
+    }
+
+    nonisolated private static func saveCache(_ list: [Album]) {
+        guard let u = cacheURL, let d = try? JSONEncoder().encode(list) else { return }
+        try? d.write(to: u, options: .atomic)
+    }
+
+    /// first: 최근 추가 순 첫 묶음을 받자마자 부름
+    nonisolated private static func fetchList(ask: Bool, first: @Sendable ([LPAlbum]) async -> Void) async -> [LPAlbum]? {
         let st = ask ? await MusicAuthorization.request() : MusicAuthorization.currentStatus
         guard st == .authorized else { return nil }
         do {
-            let res = try await MusicLibraryRequest<Album>().response()
+            var req = MusicLibraryRequest<Album>()
+            req.sort(by: \.libraryAddedDate, ascending: false)
+            req.limit = 60
+            let res = try await req.response()
             var all: [Album] = Array(res.items)
+            await first(all.map(make))
             var batch = res.items
             // 다음 묶음씩 끝까지 (아주 큰 보관함은 2000장까지)
             while batch.hasNextBatch, all.count < 2000 {
@@ -95,17 +140,23 @@ final class LPLibrary {
                 all += Array(nb)
                 batch = nb
             }
-            let keyed = all.map { ($0, $0.libraryAddedDate ?? .distantPast) }.sorted { $0.1 > $1.1 }
-            return keyed.map { (a, _) in
-                var bg = rgb(a.artwork?.backgroundColor) ?? hashColor(a.title + a.artistName)
-                var fg = rgb(a.artwork?.primaryTextColor) ?? (lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9))
-                if abs(lum(bg) - lum(fg)) < 0.3 { fg = lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9) }
-                bg = simd_clamp(bg, SIMD3<Float>(repeating: 0.03), SIMD3<Float>(repeating: 0.97))
-                return LPAlbum(album: a, id: a.id, title: a.title, artist: a.artistName, bg: bg, fg: fg)
-            }
+            // 보관함이 이미 최근 추가 순으로 주지만, 날짜 없는 앨범은 맨 뒤로 (예전과 같은 순서)
+            let keyed = all.enumerated().map { ($0.element, $0.element.libraryAddedDate ?? .distantPast, $0.offset) }
+                .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }
+            let sorted = keyed.map { $0.0 }
+            saveCache(sorted)
+            return sorted.map(make)
         } catch {
             return nil
         }
+    }
+
+    nonisolated private static func make(_ a: Album) -> LPAlbum {
+        var bg = rgb(a.artwork?.backgroundColor) ?? hashColor(a.title + a.artistName)
+        var fg = rgb(a.artwork?.primaryTextColor) ?? (lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9))
+        if abs(lum(bg) - lum(fg)) < 0.3 { fg = lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9) }
+        bg = simd_clamp(bg, SIMD3<Float>(repeating: 0.03), SIMD3<Float>(repeating: 0.97))
+        return LPAlbum(album: a, id: a.id, title: a.title, artist: a.artistName, bg: bg, fg: fg)
     }
 
     nonisolated static func lum(_ c: SIMD3<Float>) -> Float { c.x * 0.3 + c.y * 0.59 + c.z * 0.11 }

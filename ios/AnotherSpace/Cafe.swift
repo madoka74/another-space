@@ -137,7 +137,10 @@ final class CafeTables {
                     cells.append(c)
                     for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                         let n = (c.0 + a, c.1 + b), nk = Self.key(n.0, n.1)
-                        guard !seen.contains(nk), !used.contains(nk), cellH(n.0, n.1) == h else { continue }
+                        // 이 방 안 칸만 — 벽(통창) 너머로 이어진 가구 칸까지 모으면 그쪽에 놓인 접시가 창 밖 세계에 가려 잘려 보였음
+                    let nc = SIMD2<Float>((Float(n.0) + 0.5) * 0.1, (Float(n.1) + 0.5) * 0.1)
+                    guard !seen.contains(nk), !used.contains(nk), cellH(n.0, n.1) == h,
+                          L.at(x: L.flat(nc).x, z: L.flat(nc).y).room == room else { continue }
                         seen.insert(nk)
                         stack.append(n)
                     }
@@ -176,8 +179,14 @@ final class CafeTables {
             frontier = next
         }
         func ctr(_ c: (Int, Int)) -> SIMD2<Float> { SIMD2<Float>((Float(c.0) + 0.5) * 0.1, (Float(c.1) + 0.5) * 0.1) }
-        // 그 칸에 놓을 수 있는 물건 반지름 (칸 가운데에서 윗면 가장자리까지 - 2cm)
-        func space(_ c: (Int, Int)) -> Float { Float(depth[Self.key(c.0, c.1)] ?? 0) * 0.1 - 0.07 }
+        // 그 칸에 놓을 수 있는 물건 반지름: 윗면 가장자리까지 - 2cm, 그리고 벽(창)까지 - 4cm 중 작은 쪽.
+        // 가구 블록은 스캔 그대로라 벽 선을 넘어 있을 수 있음 → 윗면 안쪽이어도 벽에 걸친 자리엔 놓지 않음 (접시가 창에 잘림)
+        func space(_ c: (Int, Int)) -> Float {
+            let w = L.flat(ctr(c))
+            let a = L.at(x: w.x, z: w.y)
+            guard a.room == room else { return -1 }
+            return min(Float(depth[Self.key(c.0, c.1)] ?? 0) * 0.1 - 0.07, a.wall - 0.04)
+        }
         var placed: [(SIMD2<Float>, Float)] = []
         func fits(_ p: SIMD2<Float>, _ r: Float) -> Bool { placed.allSatisfy { simd_distance($0.0, p) >= $0.1 + r + 0.025 } }
         var g = SeededRNG(seed: UInt64(truncatingIfNeeded: cells.count * 7919 + cells[0].0 * 131 + cells[0].1 * 31 + 7))

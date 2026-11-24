@@ -1524,6 +1524,30 @@ final class BlankyIndoor {
     /// 방 밝기 (음악감상실 조명 — 1 보통)
     func setLight(_ k: Float) { fig?.dim(k) }
 
+    /// 서서 잔을 허리 앞에 든 자세(armWaist)에서 잔 가운데·손 자리 (키 1 기준, 몸 기준: x 왼쪽+, y 바닥에서, z 앞) — 팔 길이 식으로 계산한 값
+    /// (scratchpad bk/hand.py: 손 (-0.146, 0.497, 0.206), 잔 가운데 (-0.108, 0.505, 0.21))
+    private static let waistCup = SIMD3<Float>(-0.108, 0.505, 0.21), waistHand = SIMD3<Float>(-0.146, 0.497, 0.206)
+    /// 서서 든 잔이 자리 p·방향 a 에서 가구·벽에 걸치는지: 잔 둘레(반지름 4cm + 1cm)와 손이 놓일 바닥 자리의 가구 높이가
+    /// 잔 밑(가운데 - 5cm) - 2cm 보다 높거나, 벽 6cm 안이면 걸침.
+    /// 0.5.81 은 몸 앞 14cm 한 점(지나갈 수 있는 바닥인지)만 봐서 잔(몸 앞 30cm·옆 16cm, 탁자 높이)이 탁자에 묻혀도 몰랐고,
+    /// 다가오는 나를 보려고 돌아설 때·길이 막혀 그 자리에 설 때는 아예 보지 않았음
+    private func cupHits(_ p: SIMD2<Float>, _ a: Float, _ c: HomeCat.Ctx) -> Bool {
+        let cs = cos(a), sn = sin(a)
+        func at(_ l: SIMD3<Float>) -> SIMD2<Float> {
+            // 몸 기준 (x, z) → 바닥 (BK.ry(a): 앞 z 가 (sin a, cos a))
+            p + SIMD2<Float>(l.x * cs + l.z * sn, -l.x * sn + l.z * cs) * H
+        }
+        let cp = at(Self.waistCup), hp = at(Self.waistHand)
+        let bottom = Self.waistCup.y * H - 0.05
+        for q in [cp, hp, cp + SIMD2<Float>(0.05, 0), cp - SIMD2<Float>(0.05, 0), cp + SIMD2<Float>(0, 0.05), cp - SIMD2<Float>(0, 0.05)] {
+            if !c.room(q) || c.height(q) > bottom - 0.02 { return true }
+        }
+        return false
+    }
+    /// 잔을 걸치지 않으려고 가슴 앞으로 들어 올린 정도 (0~1)
+    private var cupLift: Float = 0
+    private var cupStuck = false
+
     /// 한 모금 (r 0~1): 잔을 입술 쪽으로 2.5cm(키 1 기준) 당기며 0.55 rad 기울임 — 예전엔 잔이 얼굴 앞 6cm 에 곧게 선 채라 마시는 게 아니라 들고만 있었음
     private func sipCup(_ r: Float) {
         guard let cp = cup, let f = fig else { return }
@@ -1657,7 +1681,8 @@ final class BlankyIndoor {
                             }
                         }
                         // 커피를 든 채 걸으면 잔이 몸 앞 키의 20%(30cm 남짓)에 있음 → 그 앞도 지나갈 수 있어야 (탁자 모서리에 잔이 걸치던 것)
-                        let cupOK = cup == nil || seat != nil || !(cup?.isEnabled ?? false) || c.pass(np + dir * 0.14)
+                        // (그리고 잔·손이 실제로 놓일 자리가 가구·벽에 걸치지 않아야 — cupHits)
+                        let cupOK = cup == nil || seat != nil || !(cup?.isEnabled ?? false) || (c.pass(np + dir * 0.14) && !cupHits(np, yaw, c))
                         if (lastLeg || (c.pass(np) && cupOK) || !c.pass(pos)) && stuckT < 2.5 {
                             pos = np
                             phase += 2 * .pi * stepLen / (0.62 * H)
@@ -1674,6 +1699,23 @@ final class BlankyIndoor {
                     walking = true
                 }
             } else {
+                // 커피를 들고 선 채: 지금 방향이나 돌아서려는 방향(나를 보려고 등)에서 잔이 가구·벽에 걸치면, 걸치지 않는 방향 중
+                // 가장 가까운 쪽으로 돌아섬. 어느 쪽도 안 되면 그 자리를 떠남 (돌아서는 동안은 잔을 가슴 앞으로 들어 올림 — 아래 cupLift)
+                if place == "cafe", seat == nil, cup?.isEnabled == true {
+                    let wantYaw = face ?? yaw
+                    if cupHits(pos, yaw, c) || cupHits(pos, wantYaw, c) {
+                        var best: Float? = nil
+                        for k in 1..<16 {
+                            let a = wantYaw + Float(k % 2 == 1 ? (k + 1) / 2 : -(k / 2)) * (.pi / 8)
+                            if !cupHits(pos, a, c) { best = a; break }
+                        }
+                        if !cupHits(pos, wantYaw, c) { best = wantYaw }
+                        if let b = best { face = b; cupStuck = false }
+                        else if !cupStuck { cupStuck = true; wait = 0; stopT = 0 }      // 한 번만 떠나 봄 (길이 없으면 잔을 든 채 기다렸다 평소처럼 다시)
+                    } else {
+                        cupStuck = false
+                    }
+                }
                 if let fc = face { yaw += max(-1.3 * dt, min(1.3 * dt, BK.adiff(fc, yaw))) }
                 wait -= dt
                 if wait <= 0 && stopT <= 0 { planIn(c, me, sample: sample, arts: arts) }
@@ -1688,7 +1730,10 @@ final class BlankyIndoor {
                 p.headYaw = 0.1 * sin(t * 0.09)
             }
             if place == "cafe", cup != nil {                              // 앉을 데가 없는 카페: 커피를 들고 서성이다 가끔 마심
-                let r = BK.bump(t.truncatingRemainder(dividingBy: 12), 2, 3, 4.2, 5.2) * (1 - blend)
+                // 허리 앞 잔이 가구·벽에 걸치는 자리·방향이면 잔을 가슴 앞(마시는 자리)으로 들어 올린 채 돌아서거나 비켜 감
+                let lift: Float = cupHits(pos, yaw, c) ? 1 : 0
+                cupLift += (lift - cupLift) * min(1, dt * 5)
+                let r = max(BK.bump(t.truncatingRemainder(dividingBy: 12), 2, 3, 4.2, 5.2) * (1 - blend), cupLift)
                 BlankyFigure.mixArm(&p, 1, BlankyFigure.armWaist, BlankyFigure.armSip, r)
                 p.lean = p.lean * (1 - r) + 0.25 * r
                 p.headPitch *= 1 - r

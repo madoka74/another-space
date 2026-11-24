@@ -100,6 +100,9 @@ private struct ExploreHud: View {
             if s.hudMenu, let dg = s.furnDiag {
                 Text(dg).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 360, alignment: .leading)
             }
+            if s.hudMenu, let dg = s.doorDiag {
+                Text(dg).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 420, alignment: .leading)
+            }
             if s.hudMenu {
                 HStack(spacing: 14) {
                     if s.room != nil {
@@ -387,6 +390,7 @@ final class ExploreSession {
     var message: String? = nil
     /// 진단 (선 그림 방 메뉴판): 이 방 가구 중 다른 방 테마로 칠한 칸
     var furnDiag: String? = nil
+    var doorDiag: String? = nil
     /// 불러오는 중 진행 막대 (0~1, 없으면 숨김) — 탐험 시작·테마 바꾸기. 글 설명 대신 막대가 0→100% 차오름
     var loadProgress: Double? = 0
     var themeOpen = false
@@ -432,6 +436,9 @@ final class ExploreSession {
     @ObservationIgnored private var leafLookAt: [Int: Float] = [:]   // 닫힌 실제 문짝을 마지막으로 바라본 때
     @ObservationIgnored private var closedAt: [Int: Float] = [:]    // 실제 문이 닫힘으로 바뀐 때
     @ObservationIgnored private var openedAt: [Int: Float] = [:]    // 실제 문이 마지막으로 열린 때 (그 뒤 3초 넘어 온 그물만 닫힘 증거)
+    // 진단(문): 문마다 상태가 바뀐 까닭을 적어 둠 — 메뉴판에 곁의 문 상태와 함께 보임 (원인 확인 뒤 뺄 것)
+    @ObservationIgnored private var doorLog: [(t: Float, i: Int, what: String)] = []
+    @ObservationIgnored private var doorLook: [Int: DoorLook] = [:]
     @ObservationIgnored private var justOpened: [Int: Float] = [:]  // 이번에 열린 문 → 그 전에 닫혀 있던 시간 (문 판정이 한 번 읽고 지움)
     @ObservationIgnored private var hitsAt: [Int: [UUID: Float]] = [:]   // 문 → 그물 덩어리마다 막힌 칸을 받은 때
     @ObservationIgnored private var coverFresh: [Int: Float] = [:]  // 열린 뒤 새로 온 그물만으로 문틀 안쪽이 막힌 비율
@@ -1407,7 +1414,7 @@ final class ExploreSession {
                     doorPlanes[a.id] = nil
                     doorPlaneS[a.id] = nil
                     planeAcrossAt[w.0] = nil
-                    realOpen(w.0, hold: 6)
+                    realOpen(w.0, hold: 6, why: "문 면(평면)이 젖혀지거나 밀림")
                     shelveHits(w.0)
                     coverFresh[w.0] = 0
                 } else {
@@ -2636,9 +2643,48 @@ final class ExploreSession {
         a.place == b.place && a.weather == b.weather && a.time == b.time && a.lookMode == b.lookMode
     }
 
+    private func noteDoor(_ i: Int, _ what: String) {
+        doorLog.append((t, i, what))
+        if doorLog.count > 60 { doorLog.removeFirst(doorLog.count - 60) }
+    }
+
+    private static func lookName(_ l: DoorLook) -> String {
+        switch l {
+        case .leaf: return "닫힌 실제 문(문짝)"
+        case .open: return "열린 공간"
+        case .opening: return "열쇠로 여는 중"
+        case .key: return "열쇠 문"
+        case .wall: return "벽"
+        }
+    }
+
+    /// 진단(문): 곁(2.5m 안) 문 두 개까지 — 지금 보이는 모양, 실제 문 판단, 그물·평면 근거, 최근 바뀐 까닭
+    private func makeDoorDiag() -> String? {
+        guard let f = fit, let L = layout, let d = data else { return nil }
+        let hs = f.toSaved(head)
+        let p = L.plane(hs.x, hs.z)
+        let near = L.doors.enumerated().map { ($0.offset, $0.element, $0.element.dist(p)) }.filter { $0.2 < 2.5 }.sorted { $0.2 < $1.2 }.prefix(2)
+        guard !near.isEmpty else { return nil }
+        var out: [String] = []
+        for (i, ds, dd) in near {
+            let a = d.rec.room(ds.roomA), b = d.rec.room(ds.roomB)
+            var same = ds.single
+            if !same, let a, let b { same = Self.sameTheme(a, b) }
+            let seen = doorSeenAt[i].map { "\(Int(t - $0))초 전" } ?? "없음"
+            let pl = planeAcrossAt[i].map { "\(Int(t - $0))초 전" } ?? "못 봄"
+            var line = "문\(i) \(a?.name ?? "?")↔\(b?.name ?? "?") (\(same ? "같은" : "다른") 테마) \(Int(dd * 100))cm·\(Int(ds.side(p) * 100))cm"
+            line += " | 보임 \(Self.lookName(doorLook[i] ?? .wall)) | 실제 \(realClosed.contains(i) ? "닫힘" : "열림(또는 모름)")"
+            line += " | 그물 \(Int((cover[i] ?? 0) * 100))%·새 \(Int((coverFresh[i] ?? 0) * 100))% (새로 봄 \(seen)) | 문 면 가로막음 \(pl)"
+            let ev = doorLog.filter { $0.i == i }.suffix(5).map { "  \(Int(t - $0.t))초 전 \($0.what)" }
+            out.append(([line] + ev).joined(separator: "\n"))
+        }
+        return "진단(문):\n" + out.joined(separator: "\n")
+    }
+
     /// 실제 문이 열렸다고 알게 됨. hold 초 동안은 다시 닫힘으로 치지 않음 (늦게 오는 그물·평면 무시)
-    private func realOpen(_ i: Int, hold: Float) {
+    private func realOpen(_ i: Int, hold: Float, why: String) {
         if realClosed.contains(i) {
+            noteDoor(i, "실제 문 열림으로 바뀜: " + why)
             realClosed.remove(i)
             justOpened[i] = t - (closedAt[i] ?? t)          // 얼마 동안 닫혀 있었는지 (곁에서 1초 넘게 보던 닫힌 문을 열면 어떤 증거로 알았든 열쇠 없이 바로 열린 공간 — 기준서 1, 열쇠 문은 한 번뿐)
         }
@@ -2653,8 +2699,9 @@ final class ExploreSession {
         openHold[i] = max(openHold[i] ?? 0, t + hold)
     }
 
-    private func realClose(_ i: Int) {
+    private func realClose(_ i: Int, why: String) {
         guard !realClosed.contains(i) else { return }
+        noteDoor(i, "실제 문 닫힘으로 바뀜: " + why)
         realClosed.insert(i)
         closedAt[i] = t
         closeSince[i] = nil
@@ -2682,14 +2729,14 @@ final class ExploreSession {
     /// - 3초 안에 문 면이 가로막았고 그물도 45% 넘게 덮음(그물이 아직 없으면 평면만으로) — 열림 기준(45% 밑)과 겹치지 않게 (예전 40%: 40~45%에서 닫힘·열림이 번갈아 남)
     /// - 열린 뒤 3초 넘어 곁에서 문 자리를 2.5초 넘게 바라봤는데도 지금 그물 전체가 55% 넘게 덮음:
     ///   정말 열렸다면 바라보는 동안 비전프로가 그물을 고쳐 보냄. 그대로라면 문은 닫혀 있는 것 (잘못 열림으로 안 것을 되돌림)
-    private func closingEvidence(_ i: Int, _ ds: DoorSeg) -> Bool {
-        if (coverFresh[i] ?? 0) > 0.55 { return true }
+    private func closingEvidence(_ i: Int, _ ds: DoorSeg) -> String? {
+        if (coverFresh[i] ?? 0) > 0.55 { return "새 그물이 문틀을 덮음 \(Int((coverFresh[i] ?? 0) * 100))%" }
         // 문 면(평면)이 지금 문 자리를 가로막고 있고(마지막 열림 뒤에 가로막은 것을 봄), 그물이 '문 자리가 비었다'고 하지 않으면 닫힘.
         // 예전엔 '3초 안에 평면이 갱신됨 + 그물 45%'여야 해서: 가만히 있는 닫힌 문은 평면이 갱신되지 않고, 문짝 그물은 구멍이 많아
         // 닫힘을 끝내 몰랐음 → 다른 테마 사이 닫힌 문에 열쇠 문이 나왔고, 열쇠로 연 뒤에야 닫힘을 알아 바로 현실 원이 떴음
-        if planeAcrossNow(i) && !meshSaysOpen(i) { return true }
-        if (viewT[i] ?? 0) > 2.5 && coverNow(i, ds) > 0.55 { return true }
-        return false
+        if planeAcrossNow(i) && !meshSaysOpen(i) { return "문 면(평면)이 가로막음" }
+        if (viewT[i] ?? 0) > 2.5 && coverNow(i, ds) > 0.55 { return "바라봐도 그물이 덮은 채 \(Int(coverNow(i, ds) * 100))%" }
+        return nil
     }
 
     /// 문으로 분류된 평면이 지금 문 자리를 가로막고 있음 (마지막 열림 1초 뒤 넘어서 가로막은 것을 봤을 때만 — 열기 전의 평면 기록은 안 셈)
@@ -2742,14 +2789,14 @@ final class ExploreSession {
             // 같은 테마에서 닫힌 문과 열린 공간이 오갔음. 얇은 벽(10cm 밑)은 문 면 앞뒤 3cm 안
             let thick = abs(ds.pA - ds.pB)
             let standing = ds.zone(p, margin: thick >= 0.1 ? -0.02 : (0.1 - thick) / 2 - 0.02, side: -0.1)
-            if standing { realOpen(i, hold: 2) }
+            if standing { realOpen(i, hold: 2, why: "몸이 문 자리 안(벽 두께 속)에 섬") }
             // 열린 뒤 3초 넘어 곁(1m)에서 문 자리를 바라본 시간 (지금 그물이 정말 열린 모양으로 바뀌었는지 볼 수 있었던 시간)
             if !realClosed.contains(i) && near && t - (openedAt[i] ?? -100) > 3 && gazeHitsDoor(ds, pe, fs, headY: hs.y - L.floorY, L) {
                 viewT[i, default: 0] += dt
             }
-            if closingEvidence(i, ds) && !realClosed.contains(i) {
+            if let why = closingEvidence(i, ds), !realClosed.contains(i) {
                 if closeSince[i] == nil { closeSince[i] = t }
-                if let c0 = closeSince[i], t - c0 > 1.0, t > (openHold[i] ?? 0), !standing { realClose(i) }
+                if let c0 = closeSince[i], t - c0 > 1.0, t > (openHold[i] ?? 0), !standing { realClose(i, why: why) }
             } else {
                 closeSince[i] = nil
             }
@@ -2765,9 +2812,10 @@ final class ExploreSession {
                 //  1m 밖으로 나갈 때까지 열린 채 반대편이 보였음)
                 if let dur = justOpened[i], near, dur > 1.0, !doorOpen.contains(i), openProg[i] == nil, !passed.contains(i), t - (passedAt[i] ?? -100) > 8 {
                     doorOpen.insert(i); doorSide[i] = lastSide[i] ?? side          // 곁에서 보던 닫힌 실제 문을 열었음 → 열쇠 없이 열린 공간
+                    noteDoor(i, "열린 공간: 닫혀 보이던 실제 문이 열림")
                 }
                 if inside {
-                    if !doorOpen.contains(i) && openProg[i] == nil { doorOpen.insert(i); doorSide[i] = lastSide[i] ?? side }
+                    if !doorOpen.contains(i) && openProg[i] == nil { doorOpen.insert(i); doorSide[i] = lastSide[i] ?? side; noteDoor(i, "열린 공간: 몸이 문 자리 사각형 안에 듦 (\(Int(side * 100))cm)") }
                 } else if doorOpen.contains(i) {
                     let crossed = (doorSide[i] ?? side) * side < 0 && abs(side) > 0.12      // 12cm 넘게 건너가야 (문턱에서 오락가락하지 않게)
                     if crossed {
@@ -2800,6 +2848,7 @@ final class ExploreSession {
                     openProg[i] = nil
                     prog = nil
                     doorOpen.insert(i)
+                    noteDoor(i, "열린 공간: 열쇠로 엶")
                     doorShow[i] = 0
                 } else {
                     openProg[i] = pr
@@ -2819,6 +2868,10 @@ final class ExploreSession {
             // 닫힘 증거가 들어와 굳히는 중(1초)이면 열쇠 문을 띄우지 않음 (곧 실제 문짝이 될 문에 열쇠 문이 잠깐 번쩍이지 않게)
             else if near && !inside && !passed.contains(i) && fresh && closeSince[i] == nil { shape = .key }
             else { shape = .wall }
+            if doorLook[i] != shape {
+                if near || doorLook[i] != nil { noteDoor(i, "보임 → " + Self.lookName(shape)) }
+                doorLook[i] = shape
+            }
             // 문 자리 그물을 자주(0.05초) 다시 봄: 다른 테마는 열쇠를 띄우기 전까지, 같은 테마는 곁에서 닫힌 문으로 알아보기 전까지 늘.
             // (예전엔 다른 테마만 — 같은 테마는 곁에 가도 문 자리 그물이 0.3초마다만 갱신되어, 열린 공간으로 보이는 채 닫힌 문에 다가가 부딪힘)
             if near && !inside && !real && prog == nil && (same || (!fresh && !doorOpen.contains(i))) { urgent = true }
@@ -2975,7 +3028,7 @@ final class ExploreSession {
                 ls.1 += 1
                 lowSince[i] = ls
                 if t - ls.0 > 1.5 && ls.1 >= 2 {
-                    realOpen(i, hold: 5)
+                    realOpen(i, hold: 5, why: dropped ? "그물 막힘이 줄어듦 \(Int(cv * 100))%" : "그물이 비어 보임 \(Int(cv * 100))%")
                     shelveHits(i)
                     coverFresh[i] = 0
                 }
@@ -3067,7 +3120,7 @@ final class ExploreSession {
                 if let tc = touch, tc.1 == g.3 { g.0 = min(g.0, tc.0); g.2 = t }
                 let held = g.2 - g.1 >= 0.2
                 if held && (through || (g.0 < 0.1 && far - g.0 > 0.2 && t - g.2 < 1.5)) {
-                    realOpen(i, hold: 6)
+                    realOpen(i, hold: 6, why: through ? "손이 문짝 너머로 밂" : "손으로 당김")
                     shelveHits(i)
                     coverFresh[i] = 0
                     grip[i] = nil
@@ -3761,6 +3814,7 @@ final class ExploreSession {
             return
         }
         guard !keyInView() else { return }
+        doorDiag = makeDoorDiag()
         furnDiag = nil
         if let r = room, r.lookMode == .line, let v = vox, let d = data {
             let f = v.foreignCells(in: r.id)
