@@ -29,13 +29,38 @@ final class LPLibrary {
     /// 목록이 바뀐 횟수 (랙이 다시 채움)
     private(set) var version = 0
 
+    private var fetchedAt: Date?
+    private var refreshing = false
+    private var fresh: [LPAlbum]?
+
+    /// 처음이면 읽어 바로 채움. 이미 읽었으면 마지막으로 읽은 지 30초가 지났을 때 뒤에서 다시 읽어 둠(takeFresh 로 바꿔 끼움) —
+    /// 0.5.80 까지는 앱이 살아 있는 동안 한 번만 읽어, 보관함을 많이 바꿔도 예전 목록이 그대로였음
     func load() {
-        guard state == .idle || state == .failed else { return }
-        state = .loading
-        Task { await fetch() }
+        if state == .idle || state == .failed || state == .denied {
+            guard !refreshing else { return }
+            state = .loading
+            refreshing = true
+            Task { await fetch(initial: true) }
+            return
+        }
+        guard !refreshing, Date().timeIntervalSince(fetchedAt ?? .distantPast) > 30 else { return }
+        refreshing = true
+        Task { await fetch(initial: false) }
     }
 
-    private func fetch() async {
+    /// 다시 읽은 목록이 있고 달라졌으면 바꿔 끼움 (랙이 꺼낸 앨범 없이 가만있을 때만 부름 — 번호가 바뀌어도 꺼낸 판과 어긋나지 않게)
+    func takeFresh() -> Bool {
+        guard let f = fresh else { return false }
+        fresh = nil
+        guard f.map(\.id) != albums.map(\.id) else { return false }
+        albums = f
+        state = f.isEmpty ? .empty : .ready
+        version += 1
+        return true
+    }
+
+    private func fetch(initial: Bool) async {
+        defer { refreshing = false }
         let st = await MusicAuthorization.request()
         guard st == .authorized else { state = .denied; return }
         do {
@@ -49,17 +74,23 @@ final class LPLibrary {
                 batch = nb
             }
             all.sort { ($0.libraryAddedDate ?? .distantPast) > ($1.libraryAddedDate ?? .distantPast) }
-            albums = all.map { a in
+            let list: [LPAlbum] = all.map { a in
                 var bg = Self.rgb(a.artwork?.backgroundColor) ?? Self.hashColor(a.title + a.artistName)
                 var fg = Self.rgb(a.artwork?.primaryTextColor) ?? (Self.lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9))
                 if abs(Self.lum(bg) - Self.lum(fg)) < 0.3 { fg = Self.lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9) }
                 bg = simd_clamp(bg, SIMD3<Float>(repeating: 0.03), SIMD3<Float>(repeating: 0.97))
                 return LPAlbum(album: a, id: a.id, title: a.title, artist: a.artistName, bg: bg, fg: fg)
             }
-            state = albums.isEmpty ? .empty : .ready
-            version += 1
+            fetchedAt = Date()
+            if initial {
+                albums = list
+                state = albums.isEmpty ? .empty : .ready
+                version += 1
+            } else {
+                fresh = list
+            }
         } catch {
-            state = .failed
+            if initial { state = .failed }
         }
     }
 
@@ -471,6 +502,7 @@ final class ListeningRoom {
     private let groundAt: (SIMD3<Float>) -> Float
     private let lib = LPLibrary.shared
     private var libVersion = -1
+    private var libPoll: Float = 60
     private(set) var phase: Phase = .idle
     private var t: Float = 0
 
@@ -606,7 +638,7 @@ final class ListeningRoom {
     private var needles: [Entity] = []
     private var vuGlow: [ModelEntity] = []
     private var sig: Float = 0
-    private var vu: Float = 0
+    private var vus: [Float] = []
     private var beatPh: Float = 0
     private var bpm: Float = 104
     private var crackle: AudioPlaybackController?
@@ -1995,7 +2027,19 @@ final class ListeningRoom {
     func tick(_ dt: Float, here: Bool, head: SIMD3<Float>) {
         t += dt
         lastHead = base.convert(position: head, from: root)
-        if libVersion != lib.version { libVersion = lib.version; offset = min(offset, maxOffset); layoutSpines() }
+        // 보관함 다시 읽기: 이 방에 있는 동안 1분마다, 바뀐 목록은 앨범을 꺼내지 않고 가만있을 때만 바꿔 끼움
+        if here {
+            libPoll -= dt
+            if libPoll <= 0 { libPoll = 60; lib.load() }
+        }
+        if phase == .idle && sel == nil && touches.isEmpty && !dragging { _ = lib.takeFresh() }
+        if libVersion != lib.version {
+            libVersion = lib.version
+            offset = min(offset, maxOffset)
+            hoverSlot = nil; lifts = [:]
+            for k in poolIdx.indices { poolIdx[k] = -1 }         // 칸 번호로 기억한 등 그림은 목록이 바뀌면 다른 앨범 — 다시 입힘
+            layoutSpines()
+        }
         // 방 밖으로 나가면 (방음된 방: 문을 나서면 소리가 끊김) 바늘을 들어 멈춤
         if !here && (armMode == .track || armMode == .cue) { stop() }
         tickRack(dt)
@@ -2324,12 +2368,16 @@ final class ListeningRoom {
             let ex = sig * (r > 0.03 ? 0.0018 : 0.0003) + (on ? 0.00015 * sin(t * 61 + r * 100) : 0)
             c.position = SIMD3<Float>(0, 0, ex)
         }
-        // VU: 300ms 쯤의 바늘 관성
-        let vt: Float = on ? 0.35 + 0.45 * sig + 0.1 * sin(t * 3.1) : 0
-        vu += (vt - vu) * min(1, dt * 6)
+        // VU: 왼쪽·오른쪽 채널마다 따로 (소리가 같지 않으니 바늘도 따로 놂) — 박자는 같이 타되 크기·떨림·늦음이 서로 다르고,
+        // 바늘은 오를 땐 빠르게(약 0.1초)·내릴 땐 느리게(약 0.3초). 예전엔 한 값으로 두 바늘이 똑같이 움직였음
         for (i, n) in needles.enumerated() {
-            let wob: Float = on ? 0.05 * sin(t * (4.7 + Float(i))) : 0
-            n.orientation = simd_quatf(angle: 0.55 - (vu + wob) * 1.1, axis: [0, 0, 1])
+            let c = Float(i)
+            while vus.count <= i { vus.append(0) }
+            let kick2 = pow(max(0, sin((beatPh - 0.03 * c) * 2 * .pi)), 6)
+            let mus = 0.12 * sin(t * (3.1 + 1.9 * c) + 2.1 * c) + 0.08 * sin(t * (7.7 + 2.6 * c) + 1.3 * c) + 0.05 * sin(t * (13.1 + 3.3 * c))
+            let vt: Float = on ? max(0, 0.33 + 0.3 * sig + 0.22 * kick2 * (0.7 + 0.3 * sin(t * 0.9 + 3 * c)) + mus) : 0
+            vus[i] += (vt - vus[i]) * min(1, dt * (vt > vus[i] ? 10 : 3.5))
+            n.orientation = simd_quatf(angle: 0.55 - vus[i] * 1.1, axis: [0, 0, 1])
         }
     }
 

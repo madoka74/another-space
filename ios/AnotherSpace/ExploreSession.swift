@@ -2412,6 +2412,20 @@ final class ExploreSession {
                         func seatOK(_ q: SIMD2<Float>) -> Bool { guard let hq = v.flatTop(q) else { return false }; return abs(hq - h) < 0.05 }
                         guard seatOK(hip - dd * 0.1), seatOK(hip + sd * 0.15), seatOK(hip - sd * 0.15) else { continue }
                         guard v.heightAt(hip - dd * 0.12) <= h + 0.04 else { continue }
+                        // 몸·팔 둘레(엉덩이에서 22·30cm, 앞 ±60° 는 다리 자리라 뺌)에 앉는 면보다 높은 것·벽이 없어야 — 좁은 방에서 옆의 높은 가구·벽에
+                        // 몸·팔이 걸친 채 앉아(생겨) 있던 것 (예전엔 양옆 15cm·뒤 12cm 만 봄)
+                        let hf = L.flat(hip)
+                        guard L.at(x: hf.x, z: hf.y).wall > 0.26 else { continue }
+                        var roomy = true
+                        for rr: Float in [0.22, 0.3] where roomy {
+                            for j in 0..<12 {
+                                let aa = Float(j) / 12 * 2 * .pi
+                                let u = SIMD2<Float>(cos(aa), sin(aa))
+                                if simd_dot(u, dd) > 0.5 { continue }
+                                if v.heightAt(hip + u * rr) > h + 0.04 { roomy = false; break }
+                            }
+                        }
+                        guard roomy else { continue }
                         var clear = true
                         var f: Float = edge + 0.05
                         while clear && f <= edge + 0.5 + 1e-3 {

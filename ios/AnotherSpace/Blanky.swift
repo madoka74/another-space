@@ -687,12 +687,14 @@ final class BlankyFigure {
     }
 
     /// 오른손 머그잔 (몸과 같은 방향으로 바로 섬)
+    private(set) var cupBase = SIMD3<Float>.zero
     func addCup() -> Entity {
         let k = 1 / H
         let holder = Entity()
         hand.addChild(holder)
         // 잔 옆면이 손바닥에 닿게: 손(오른손)보다 몸 안쪽(+x)으로 잔 반지름 + 손바닥 두께만큼 — 0.5.46은 잔 가운데를 손 자리에 둬 손이 잔에 파묻혔음
         holder.position = SIMD3<Float>(0.04 * k + 0.013, 0.008, 0.004)
+        cupBase = holder.position
         _ = prop(.generateCylinder(height: 0.095 * k, radius: 0.04 * k), propMat([0.93, 0.91, 0.87]), holder, at: .zero)
         let coffee: RealityKit.Material = look == .line ? Ink.paper(1) : Tex.with(look) { UnlitMaterial(color: Tex.color(SIMD3<Float>(0.24, 0.14, 0.07) * Worlds.safe(tint, min: 0.5))) }
         _ = prop(.generateCylinder(height: 0.004 * k, radius: 0.034 * k), coffee, holder, at: SIMD3<Float>(0, 0.046 * k, 0))
@@ -754,13 +756,16 @@ final class BlankyFigure {
         for o in orbs {
             loop(o.e, Transform(scale: .one, rotation: id, translation: o.base - SIMD3<Float>(0, o.amp, 0)),
                  Transform(scale: .one, rotation: id, translation: o.base + SIMD3<Float>(0, o.amp, 0)), o.period)
-            // 숨 쉬는 빛: 빛 알은 조금, 빛무리는 크게 (들숨 2.2초·날숨 2.2초)
-            loop(o.core, Transform(scale: SIMD3<Float>(repeating: o.r * 0.9), rotation: id, translation: .zero),
-                 Transform(scale: SIMD3<Float>(repeating: o.r * 1.06), rotation: id, translation: .zero), 2.2)
-            if let gl = o.glow {
-                loop(gl, Transform(scale: SIMD3<Float>(repeating: o.r * 1.15), rotation: id, translation: .zero),
-                     Transform(scale: SIMD3<Float>(repeating: o.r * 2.0), rotation: id, translation: .zero), 2.2)
+            // 숨 쉬는 빛: 크기가 아니라 밝기가 천천히 오르내림 (들숨 2.2초·날숨 2.2초) — 빛 알은 배 구멍의 어두운 속을 비쳐 어두워지고,
+            // 빛무리는 거의 사라졌다 퍼짐. 0.5.80 까지는 크기만 커졌다 작아져 밝기는 그대로였음. 선 그림은 종이라 그대로
+            guard o.glow != nil else { continue }
+            func fade(_ e: Entity, _ a: Float, _ b: Float) {
+                e.components.set(OpacityComponent(opacity: a))
+                let anim = FromToByAnimation<Float>(from: a, to: b, duration: 2.2, timing: .easeInOut, bindTarget: .opacity, repeatMode: .autoReverse)
+                if let r = try? AnimationResource.generate(with: anim) { e.playAnimation(r) }
             }
+            fade(o.core, 0.28, 1)
+            if let gl = o.glow { fade(gl, 0.05, 1) }
         }
     }
 
@@ -782,8 +787,10 @@ final class BlankyFigure {
     static let armSip = SIMD4<Float>(0.55, 0.3, 2.6, 0)               // 손(잔)을 입 앞으로 (몸을 조금 숙여 마심)
     // 손이 닿는 자세는 모두 '서 있는 기본 자세(옆으로 늘어뜨림)'에서 위팔을 앞으로만 내밀고(f ≥ 0) 팔꿈치를 굽혀 풂.
     // 0.5.49는 위팔을 뒤로 젖힌(f < 0) 값이라 팔이 등 뒤에서 돌아 나오는 것처럼 보였음
-    static let armLap = SIMD4<Float>(0, 0, 1.0, 0)                    // 앉아서 잔을 무릎 위에
-    static let armKnee = SIMD4<Float>(0, 0, 1.1, 0)                   // 앉아서 손을 무릎에
+    // 0.5.81: 팔 길이로 손 자리를 계산해 보니(몸 숙임 0.1 포함) 1.0·1.1 은 손바닥 가운데가 허벅지 윗면(마디 위 0.04)보다 1~3cm(키 1 기준) 아래 —
+    // 손이 무릎에 파묻히고 잔 밑이 허벅지 속에 박혀 있었음 → 손바닥이 무릎 위에 얹히고(0.056), 잔 밑이 허벅지 윗면에 닿게(0.07)
+    static let armLap = SIMD4<Float>(0, 0, 1.32, 0)                   // 앉아서 잔을 무릎 위에
+    static let armKnee = SIMD4<Float>(0, 0, 1.25, 0)                  // 앉아서 손을 무릎에
     static let armBook = SIMD4<Float>(0, 0, 1.9, 0)                   // 가슴 앞 책 (위팔은 몸 옆에 내리고 아래팔만 앞으로)
     static let armWarm = SIMD4<Float>(0.45, 0, 0.9, 0)                // 모닥불에 손 쬠
     static let armWaist = SIMD4<Float>(0, 0.1, 1.1, 0)                // 손을 허리 앞에
@@ -1506,6 +1513,13 @@ final class BlankyIndoor {
     /// 방 밝기 (음악감상실 조명 — 1 보통)
     func setLight(_ k: Float) { fig?.dim(k) }
 
+    /// 한 모금 (r 0~1): 잔을 입술 쪽으로 2.5cm(키 1 기준) 당기며 0.55 rad 기울임 — 예전엔 잔이 얼굴 앞 6cm 에 곧게 선 채라 마시는 게 아니라 들고만 있었음
+    private func sipCup(_ r: Float) {
+        guard let cp = cup, let f = fig else { return }
+        cp.position = f.cupBase + SIMD3<Float>(0, 0.008 * r, -0.025 * r)
+        cp.orientation = BK.rx(-0.55 * r)
+    }
+
     private func make() -> BlankyFigure? {
         if let f = fig { return f }
         guard let f = BlankyFigure(height: H, look: look, tint: tint, orbs: BK.orbCount(&g), seed: g.next(), pen: Ink.w, order: 26) else { return nil }
@@ -1528,6 +1542,7 @@ final class BlankyIndoor {
               arts: [(SIMD3<Float>, SIMD3<Float>)], music: Bool = false, focus: SIMD2<Float>? = nil) {
         t += dt
         let me = SIMD2<Float>(c.head.x, c.head.z)
+        lastCtx = c
         mFocus = focus
         if place == "music" {
             if music { mOnT += dt; mOffT = 0 } else { mOffT += dt; mOnT = 0 }
@@ -1630,7 +1645,9 @@ final class BlankyIndoor {
                                 if c.pass(pos + d2 * stepLen) { np = pos + d2 * stepLen; break }
                             }
                         }
-                        if (lastLeg || c.pass(np) || !c.pass(pos)) && stuckT < 2.5 {
+                        // 커피를 든 채 걸으면 잔이 몸 앞 키의 20%(30cm 남짓)에 있음 → 그 앞도 지나갈 수 있어야 (탁자 모서리에 잔이 걸치던 것)
+                        let cupOK = cup == nil || seat != nil || !(cup?.isEnabled ?? false) || c.pass(np + dir * 0.14)
+                        if (lastLeg || (c.pass(np) && cupOK) || !c.pass(pos)) && stuckT < 2.5 {
                             pos = np
                             phase += 2 * .pi * stepLen / (0.62 * H)
                         } else if replans < 2, let pth = HomeCat.plan(from: pos, to: tg, reach: 0.12, c), !pth.isEmpty {
@@ -1664,6 +1681,7 @@ final class BlankyIndoor {
                 BlankyFigure.mixArm(&p, 1, BlankyFigure.armWaist, BlankyFigure.armSip, r)
                 p.lean = p.lean * (1 - r) + 0.25 * r
                 p.headPitch *= 1 - r
+                sipCup(r)
                 cup?.isEnabled = true
                 book?.isEnabled = false
             }
@@ -1703,6 +1721,7 @@ final class BlankyIndoor {
             BlankyFigure.setArm(&p, 0, BlankyFigure.armKnee)
             p.lean = 0.1 + 0.15 * r
             p.headPitch *= 1 - r
+            sipCup(r)
         }
         return p
     }
@@ -1722,8 +1741,19 @@ final class BlankyIndoor {
         } else {
             face = nil
             wait = place == "music" ? Float.random(in: 3...8, using: &g) : Float.random(in: 2...6, using: &g)
+            // 커피를 들고 서면 잔(몸 앞)이 가구에 걸치지 않게 앞이 트인 쪽으로 돌아섬
+            if let c = lastCtx, cup?.isEnabled == true, seat == nil {
+                let fw = SIMD2<Float>(sin(yaw), cos(yaw))
+                if !c.pass(pos + fw * 0.14) {
+                    for k in 1..<8 {
+                        let a = yaw + Float(k % 2 == 1 ? (k + 1) / 2 : -(k / 2)) * (.pi / 4)
+                        if c.pass(pos + SIMD2<Float>(sin(a), cos(a)) * 0.14) { face = a; break }
+                    }
+                }
+            }
         }
     }
+    private var lastCtx: HomeCat.Ctx?
 
     // MARK: 음악감상실 — 앉으러 가기·앉기·일어나기
     /// 앉은 자세에서 발이 놓이는 앞 거리 (키 1 기준, 엉덩이 마디에서): 앉기 전 이 자리(엉덩이 바로 아래 발)에 서서, 발을 그대로 둔 채 엉덩이를 뒤로·아래로
