@@ -10,7 +10,7 @@ struct LPMoveTag: Component { var unit: Int = 0 }
 // MARK: - Apple Music 보관함
 
 /// 보관함 앨범 하나 (등·슬리브·라벨 색은 앨범 그림의 바탕색·글자색에서)
-struct LPAlbum {
+struct LPAlbum: Sendable {
     let album: Album
     let id: MusicItemID
     let title: String
@@ -29,23 +29,22 @@ final class LPLibrary {
     /// 목록이 바뀐 횟수 (랙이 다시 채움)
     private(set) var version = 0
 
-    private var fetchedAt: Date?
-    private var refreshing = false
+    private var reading = false
     private var fresh: [LPAlbum]?
 
-    /// 처음이면 읽어 바로 채움. 이미 읽었으면 마지막으로 읽은 지 30초가 지났을 때 뒤에서 다시 읽어 둠(takeFresh 로 바꿔 끼움) —
-    /// 0.5.80 까지는 앱이 살아 있는 동안 한 번만 읽어, 보관함을 많이 바꿔도 예전 목록이 그대로였음
+    /// 음악감상실에 들어갈 때: 아직 못 읽었으면 읽음 (처음이면 권한을 물음). 이미 읽었으면 아무것도 안 함 — 갱신은 앱을 켤 때 한 번(prefetch)
     func load() {
-        if state == .idle || state == .failed || state == .denied {
-            guard !refreshing else { return }
-            state = .loading
-            refreshing = true
-            Task { await fetch(initial: true) }
-            return
-        }
-        guard !refreshing, Date().timeIntervalSince(fetchedAt ?? .distantPast) > 30 else { return }
-        refreshing = true
-        Task { await fetch(initial: false) }
+        guard state == .idle || state == .failed || state == .denied, !reading else { return }
+        state = .loading
+        read(ask: true)
+    }
+
+    /// 앱을 켤 때(다른 앱에 있다가 돌아올 때도) 뒤에서 한 번: 이미 허락받았으면 조용히 최신 목록을 읽어 둠 (권한을 묻지 않음).
+    /// 아직 하나도 없으면 바로 채우고, 랙에 이미 있으면 랙이 가만있을 때 바꿔 끼움(takeFresh). 앱이 떠 있는 동안엔 그 목록을 그대로 씀
+    func prefetch() {
+        guard !reading, MusicAuthorization.currentStatus == .authorized else { return }
+        if state == .idle || state == .failed { state = .loading }
+        read(ask: false)
     }
 
     /// 다시 읽은 목록이 있고 달라졌으면 바꿔 끼움 (랙이 꺼낸 앨범 없이 가만있을 때만 부름 — 번호가 바뀌어도 꺼낸 판과 어긋나지 않게)
@@ -59,10 +58,33 @@ final class LPLibrary {
         return true
     }
 
-    private func fetch(initial: Bool) async {
-        defer { refreshing = false }
-        let st = await MusicAuthorization.request()
-        guard st == .authorized else { state = .denied; return }
+    /// 읽기·정렬·색 뽑기는 모두 메인 스레드 밖(낮은 우선순위)에서 하고, 다 된 목록만 메인에서 받음.
+    /// 0.5.81 까지는 이 일을 메인에서 해서(앨범 수천 장 정렬·색 변환) 읽는 동안 화면·블랭키씨가 멈췄음
+    private func read(ask: Bool) {
+        reading = true
+        Task.detached(priority: .utility) {
+            let r = await LPLibrary.fetchList(ask: ask)
+            await MainActor.run {
+                let lib = LPLibrary.shared
+                lib.reading = false
+                guard let list = r else {
+                    if lib.state == .loading { lib.state = MusicAuthorization.currentStatus == .authorized ? .failed : .denied }
+                    return
+                }
+                if lib.state == .loading || lib.albums.isEmpty {
+                    lib.albums = list
+                    lib.state = list.isEmpty ? .empty : .ready
+                    lib.version += 1
+                } else {
+                    lib.fresh = list
+                }
+            }
+        }
+    }
+
+    nonisolated private static func fetchList(ask: Bool) async -> [LPAlbum]? {
+        let st = ask ? await MusicAuthorization.request() : MusicAuthorization.currentStatus
+        guard st == .authorized else { return nil }
         do {
             let res = try await MusicLibraryRequest<Album>().response()
             var all: [Album] = Array(res.items)
@@ -73,24 +95,16 @@ final class LPLibrary {
                 all += Array(nb)
                 batch = nb
             }
-            all.sort { ($0.libraryAddedDate ?? .distantPast) > ($1.libraryAddedDate ?? .distantPast) }
-            let list: [LPAlbum] = all.map { a in
-                var bg = Self.rgb(a.artwork?.backgroundColor) ?? Self.hashColor(a.title + a.artistName)
-                var fg = Self.rgb(a.artwork?.primaryTextColor) ?? (Self.lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9))
-                if abs(Self.lum(bg) - Self.lum(fg)) < 0.3 { fg = Self.lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9) }
+            let keyed = all.map { ($0, $0.libraryAddedDate ?? .distantPast) }.sorted { $0.1 > $1.1 }
+            return keyed.map { (a, _) in
+                var bg = rgb(a.artwork?.backgroundColor) ?? hashColor(a.title + a.artistName)
+                var fg = rgb(a.artwork?.primaryTextColor) ?? (lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9))
+                if abs(lum(bg) - lum(fg)) < 0.3 { fg = lum(bg) > 0.5 ? SIMD3<Float>(0.08, 0.08, 0.08) : SIMD3<Float>(0.95, 0.94, 0.9) }
                 bg = simd_clamp(bg, SIMD3<Float>(repeating: 0.03), SIMD3<Float>(repeating: 0.97))
                 return LPAlbum(album: a, id: a.id, title: a.title, artist: a.artistName, bg: bg, fg: fg)
             }
-            fetchedAt = Date()
-            if initial {
-                albums = list
-                state = albums.isEmpty ? .empty : .ready
-                version += 1
-            } else {
-                fresh = list
-            }
         } catch {
-            if initial { state = .failed }
+            return nil
         }
     }
 
@@ -502,7 +516,6 @@ final class ListeningRoom {
     private let groundAt: (SIMD3<Float>) -> Float
     private let lib = LPLibrary.shared
     private var libVersion = -1
-    private var libPoll: Float = 60
     private(set) var phase: Phase = .idle
     private var t: Float = 0
 
@@ -2027,11 +2040,7 @@ final class ListeningRoom {
     func tick(_ dt: Float, here: Bool, head: SIMD3<Float>) {
         t += dt
         lastHead = base.convert(position: head, from: root)
-        // 보관함 다시 읽기: 이 방에 있는 동안 1분마다, 바뀐 목록은 앨범을 꺼내지 않고 가만있을 때만 바꿔 끼움
-        if here {
-            libPoll -= dt
-            if libPoll <= 0 { libPoll = 60; lib.load() }
-        }
+        // 앱을 켤 때 뒤에서 읽어 둔 새 목록은 앨범을 꺼내지 않고 가만있을 때만 바꿔 끼움
         if phase == .idle && sel == nil && touches.isEmpty && !dragging { _ = lib.takeFresh() }
         if libVersion != lib.version {
             libVersion = lib.version

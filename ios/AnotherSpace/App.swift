@@ -4,9 +4,16 @@ import ARKit
 /// 어나더 스페이스: 메인 창(공간 목록·편집) + 몰입 공간(스캔 / 탐험)
 @main
 struct AnotherSpaceApp: App {
+    @Environment(\.scenePhase) private var phase
+
     var body: some Scene {
         WindowGroup(id: "main") {
             HomeView()
+                // Apple Music 보관함(음악감상실 랙): 앱을 켤 때·다른 앱에서 돌아올 때 뒤에서 한 번 최신으로 (이미 허락받은 경우만, 메인 스레드 밖)
+                .task { LPLibrary.shared.prefetch() }
+        }
+        .onChange(of: phase) { old, new in
+            if new == .active && old == .background { LPLibrary.shared.prefetch() }
         }
         .defaultSize(width: 1180, height: 780)
 

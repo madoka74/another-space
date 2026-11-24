@@ -756,16 +756,27 @@ final class BlankyFigure {
         for o in orbs {
             loop(o.e, Transform(scale: .one, rotation: id, translation: o.base - SIMD3<Float>(0, o.amp, 0)),
                  Transform(scale: .one, rotation: id, translation: o.base + SIMD3<Float>(0, o.amp, 0)), o.period)
-            // 숨 쉬는 빛: 크기가 아니라 밝기가 천천히 오르내림 (들숨 2.2초·날숨 2.2초) — 빛 알은 배 구멍의 어두운 속을 비쳐 어두워지고,
-            // 빛무리는 거의 사라졌다 퍼짐. 0.5.80 까지는 크기만 커졌다 작아져 밝기는 그대로였음. 선 그림은 종이라 그대로
-            guard o.glow != nil else { continue }
-            func fade(_ e: Entity, _ a: Float, _ b: Float) {
-                e.components.set(OpacityComponent(opacity: a))
-                let anim = FromToByAnimation<Float>(from: a, to: b, duration: 2.2, timing: .easeInOut, bindTarget: .opacity, repeatMode: .autoReverse)
-                if let r = try? AnimationResource.generate(with: anim) { e.playAnimation(r) }
+            // 숨 쉬는 빛 (들숨 2.2초·날숨 2.2초): 작고 어두울 때 → 크고 밝게, 다시 작고 어둡게 — 크기와 밝기를 한 묶음(같은 시간·같은 곡선)으로.
+            // 0.5.80 까지는 크기만, 0.5.81 은 밝기만(크기 숨쉬기를 빼서 숨 쉬는 느낌이 사라졌고 밝기 차도 작았음).
+            // 밝기는 투명도로: 빛 알은 배 구멍의 어두운 속을 비쳐 0.12 일 땐 거의 꺼진 듯, 빛무리는 사라졌다 퍼짐. 선 그림은 종이라 크기만
+            func breathe(_ e: Entity, _ s0: Float, _ s1: Float, _ a0: Float?, _ a1: Float) {
+                let tr = FromToByAnimation<Transform>(from: Transform(scale: SIMD3<Float>(repeating: s0), rotation: id, translation: .zero),
+                                                      to: Transform(scale: SIMD3<Float>(repeating: s1), rotation: id, translation: .zero),
+                                                      duration: 2.2, timing: .easeInOut, bindTarget: .transform, repeatMode: .autoReverse)
+                guard let rt = try? AnimationResource.generate(with: tr) else { return }
+                guard let a0 else { e.playAnimation(rt); return }
+                e.components.set(OpacityComponent(opacity: a0))
+                let op = FromToByAnimation<Float>(from: a0, to: a1, duration: 2.2, timing: .easeInOut, bindTarget: .opacity, repeatMode: .autoReverse)
+                // 같은 엔티티에 따로 두 번 틀면 나중 것이 앞 것을 갈아치울 수 있어 한 묶음으로
+                if let ro = try? AnimationResource.generate(with: op), let g = try? AnimationResource.group(with: [rt, ro]) {
+                    e.playAnimation(g)
+                } else {
+                    e.playAnimation(rt)
+                }
             }
-            fade(o.core, 0.28, 1)
-            if let gl = o.glow { fade(gl, 0.05, 1) }
+            let lit = o.glow != nil                                         // 선 그림엔 빛무리가 없음
+            breathe(o.core, o.r * 0.9, o.r * 1.06, lit ? 0.12 : nil, 1)
+            if let gl = o.glow { breathe(gl, o.r * 1.15, o.r * 2.0, 0.1, 1) }
         }
     }
 
