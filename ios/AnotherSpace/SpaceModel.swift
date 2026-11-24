@@ -578,11 +578,13 @@ enum SpaceStore {
         try Data(s.win).write(to: f.appendingPathComponent("win.bin"), options: .atomic)
         try JSONEncoder().encode(s.rec).write(to: f.appendingPathComponent("space.json"), options: .atomic)
         if backup { CloudBackup.push(s) }
+        ShareExport.schedule(s.rec.id)            // 다른 앱(어나더 팸 등)과 나누는 폴더에도
     }
 
     static func delete(_ id: String) {
         try? FileManager.default.removeItem(at: folder(id))
         CloudBackup.remove(id)
+        ShareExport.remove(id)
     }
 
     /// 세계 바꿔 저장 (메인 메뉴·탐험 중 테마 바꾸기). '모든 방 같게'면 모든 방이 같이 바뀜
@@ -616,6 +618,7 @@ enum SpaceStore {
         try? data.write(to: f.appendingPathComponent("mesh.bin"), options: .atomic)
         VoxStore.clear(id)            // 다시 스캔하면 탐험하며 알아 둔 가구 블록은 새 스캔으로 다시 시작
         FurnStore.clear(id)           // 손으로 맞춘 가구도 (새 스캔과 자리가 맞지 않을 수 있음)
+        ShareExport.schedule(id)
     }
 
     /// (삼각형 꼭짓점들 [a,b,c,…], 분류) — 없으면 nil (예전에 스캔한 공간)

@@ -256,6 +256,7 @@ enum VoxStore {
         var arr = cols.map { ($0.key & keyMask) | (Int64($0.value) << 48) }
         let data = arr.withUnsafeMutableBufferPointer { Data(buffer: $0) }
         try? data.write(to: url(id), options: .atomic)
+        ShareExport.schedule(id)
     }
 
     static func load(_ id: String) -> [Int64: UInt8]? {
@@ -299,6 +300,7 @@ enum FurnStore {
     }
     static func save(_ id: String, _ e: FurnEdits) {
         if let d = try? JSONEncoder().encode(e) { try? d.write(to: url(id), options: .atomic) }
+        ShareExport.schedule(id)
     }
     static func clear(_ id: String) { try? FileManager.default.removeItem(at: url(id)) }
 }
@@ -350,19 +352,48 @@ final class VoxelWorld {
 
     init(_ L: Layout) { self.L = L }
 
-    private static let off: Int64 = 1 << 20
-    private static let mask: Int64 = (1 << 21) - 1
-    private static func uv(_ k: Int64) -> (Int, Int) { (Int(((k >> 21) & mask) - off), Int((k & mask) - off)) }
+    nonisolated private static let off: Int64 = 1 << 20
+    nonisolated private static let mask: Int64 = (1 << 21) - 1
+    nonisolated private static func uv(_ k: Int64) -> (Int, Int) { (Int(((k >> 21) & mask) - off), Int((k & mask) - off)) }
     private static func chunkOfCol(_ k: Int64) -> Int64 { let (u, v) = uv(k); return Vox.chunkKey(Vox.fdiv(u), Vox.fdiv(v)) }
 
     // MARK: 손으로 고친 가구
     /// 칸 가운데가 사각형 안인 10cm 칸들
-    private static func cells(_ x0: Float, _ z0: Float, _ x1: Float, _ z1: Float) -> [Int64] {
+    nonisolated private static func cells(_ x0: Float, _ z0: Float, _ x1: Float, _ z1: Float) -> [Int64] {
         let u0 = Int((min(x0, x1) / Vox.size - 0.5).rounded(.up)), u1 = Int((max(x0, x1) / Vox.size - 0.5).rounded(.down))
         let v0 = Int((min(z0, z1) / Vox.size - 0.5).rounded(.up)), v1 = Int((max(z0, z1) / Vox.size - 0.5).rounded(.down))
         guard u0 <= u1, v0 <= v1, (u1 - u0) * (v1 - v0) < 200_000 else { return [] }
         var out: [Int64] = []
         for u in u0...u1 { for v in v0...v1 { out.append(Vox.chunkKey(u, v)) } }
+        return out
+    }
+
+    /// 다른 앱과 나누는 최종 가구 (메인 밖에서 부름): 탐험 시작 때와 같은 방식(seed: tidy + 2칸 이상)으로 저장한 기둥을 읽고
+    /// 손으로 고친 것(setEdits 와 같은 규칙 — 비운 곳 0, 넣은 상자는 밑면+높이, 겹치면 높은 쪽)을 먼저 따르고,
+    /// 알아낸 기둥은 shownH 처럼 둘레 8칸 중 3칸 넘게 보일 때만 → [(u칸, v칸, 높이 10cm 단위)]
+    nonisolated static func finalCols(saved: [Int64: UInt8], edits e: FurnEdits) -> [(Int, Int, UInt8)] {
+        var cols: [Int64: UInt8] = [:]
+        for (k, h) in tidy(saved, fixed: [:]) where h >= 2 { cols[k] = h }
+        var ed: [Int64: UInt8] = [:]
+        for r in e.erases { for k in cells(r.x0, r.z0, r.x1, r.z1) { ed[k] = 0 } }
+        for b in e.adds {
+            let h = UInt8(min(25, max(1, Int(((b.base + b.h) / Vox.size).rounded()))))
+            for k in cells(b.cx - b.w / 2, b.cz - b.d / 2, b.cx + b.w / 2, b.cz + b.d / 2) {
+                if let o = ed[k], o >= h { continue }
+                ed[k] = h
+            }
+        }
+        var out: [(Int, Int, UInt8)] = []
+        for (k, h) in ed where h > 0 { let (u, v) = uv(k); out.append((u, v, h)) }
+        for (k, h) in cols where ed[k] == nil {
+            let (u, v) = uv(k)
+            var n = 0
+            for du in -1...1 { for dv in -1...1 where du != 0 || dv != 0 {
+                let nk = Vox.chunkKey(u + du, v + dv)
+                if cols[nk] != nil, ed[nk] != 0 { n += 1 }
+            } }
+            if n >= 3 { out.append((u, v, h)) }
+        }
         return out
     }
 
@@ -612,7 +643,7 @@ final class VoxelWorld {
     /// 2) 높이 차 10cm 안으로 이어진 '평평한 면'마다 가장 많은 높이로 맞춤 (탁자·소파가 들쑥날쑥하지 않게, 고정 기둥이 있으면 그 높이)
     /// 3) 둘레보다 30cm 넘게 혼자 솟은 기둥은 둘레 높이로
     /// 4) 둘레 8칸 중 6칸 넘게 같은 면으로 둘러싸인 빈칸은 채움 (그물 구멍)
-    static func tidy(_ list: [Int64: UInt8], fixed: [Int64: UInt8]) -> [Int64: UInt8] {
+    nonisolated static func tidy(_ list: [Int64: UInt8], fixed: [Int64: UInt8]) -> [Int64: UInt8] {
         func key(_ u: Int, _ v: Int) -> Int64 { Vox.chunkKey(u, v) }
         var all = fixed
         for (k, h) in list { all[k] = h }

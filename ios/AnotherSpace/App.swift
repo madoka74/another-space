@@ -10,7 +10,10 @@ struct AnotherSpaceApp: App {
         WindowGroup(id: "main") {
             HomeView()
                 // Apple Music 보관함(음악감상실 랙): 앱을 켤 때·다른 앱에서 돌아올 때 뒤에서 한 번 최신으로 (이미 허락받은 경우만, 메인 스레드 밖)
-                .task { LPLibrary.shared.prefetch() }
+                .task {
+                    LPLibrary.shared.prefetch()
+                    ShareExport.all()          // 다른 앱(어나더 팸 등)과 나누는 공간 데이터를 최신으로 (메인 밖)
+                }
         }
         .onChange(of: phase) { old, new in
             if new == .active && old == .background { LPLibrary.shared.prefetch() }
@@ -123,7 +126,7 @@ struct ImmersiveRoot: View {
         Group {
             switch AppModel.shared.mode {
             case .scan(let replace)?: ScanView(replace: replace)
-            case .explore(let id)?: ExploreView(spaceId: id)
+            case .explore(let id)?: ExploreView(spaceId: id).onAppear { ShareExport.markCurrent(id) }
             case nil: Color.clear
             }
         }
