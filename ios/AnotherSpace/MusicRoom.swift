@@ -43,13 +43,18 @@ final class LPLibrary {
     /// 아직 하나도 없으면 바로 채우고, 랙에 이미 있으면 랙이 가만있을 때 바꿔 끼움(takeFresh). 앱이 떠 있는 동안엔 그 목록을 그대로 씀
     func prefetch() {
         guard !reading, MusicAuthorization.currentStatus == .authorized else { return }
+        // 앱을 열 때마다(창이 다시 뜨거나 앱으로 돌아올 때) 부름 — 1분 안에 이미 읽었으면 다시 읽지 않음
+        if let l = lastRead, Date().timeIntervalSince(l) < 60 { return }
         if state == .idle || state == .failed { state = .loading }
         read(ask: false)
     }
+    private var lastRead: Date?
 
     /// 다시 읽은 목록이 있고 달라졌으면 바꿔 끼움 (랙이 꺼낸 앨범 없이 가만있을 때만 부름 — 번호가 바뀌어도 꺼낸 판과 어긋나지 않게)
-    func takeFresh() -> Bool {
+    /// keep: 플레이어에 얹혀 있는(랙에서 꺼낸) 앨범 — 새 목록에 그 앨범이 있어야 바꿔 끼움(랙이 새 번호로 다시 가리킴). 없으면 판을 꺼낼 때까지 기다림
+    func takeFresh(keep: MusicItemID? = nil) -> Bool {
         guard let f = fresh else { return false }
+        if let k = keep, !f.contains(where: { $0.id == k }) { return false }
         fresh = nil
         guard f.map(\.id) != albums.map(\.id) else { return false }
         albums = f
@@ -66,6 +71,7 @@ final class LPLibrary {
     ///   ③ 끝까지 다 읽은 목록은 랙이 가만있을 때 바꿔 끼움(takeFresh)하고 기기에 저장 (다음 실행 때 ①)
     private func read(ask: Bool) {
         reading = true
+        lastRead = Date()
         let useCache = !cacheTried
         cacheTried = true
         Task.detached(priority: .utility) {
@@ -127,12 +133,15 @@ final class LPLibrary {
         let st = ask ? await MusicAuthorization.request() : MusicAuthorization.currentStatus
         guard st == .authorized else { return nil }
         do {
+            // ① Apple Music '최근 추가된 항목'(음악 앱과 같은 목록·순서, 서버에서) — 이 기기 보관함이 아직 덜 맞춰졌어도 최신이 앞에
+            let recent = await recentlyAdded()
+            // ② 이 기기 보관함 (최근 추가 순)
             var req = MusicLibraryRequest<Album>()
             req.sort(by: \.libraryAddedDate, ascending: false)
             req.limit = 60
             let res = try await req.response()
             var all: [Album] = Array(res.items)
-            await first(all.map(make))
+            await first(merge(recent, all).map(make))
             var batch = res.items
             // 다음 묶음씩 끝까지 (아주 큰 보관함은 2000장까지)
             while batch.hasNextBatch, all.count < 2000 {
@@ -143,12 +152,45 @@ final class LPLibrary {
             // 보관함이 이미 최근 추가 순으로 주지만, 날짜 없는 앨범은 맨 뒤로 (예전과 같은 순서)
             let keyed = all.enumerated().map { ($0.element, $0.element.libraryAddedDate ?? .distantPast, $0.offset) }
                 .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }
-            let sorted = keyed.map { $0.0 }
+            let sorted = merge(recent, keyed.map { $0.0 })
             saveCache(sorted)
             return sorted.map(make)
         } catch {
             return nil
         }
+    }
+
+    /// Apple Music API /v1/me/library/recently-added — 음악 앱 '최근 추가된 항목'과 같은 목록(서버). 앨범만, 25개씩 4번(100개)까지.
+    /// 0.5.84 까지는 이 기기 보관함(MusicLibraryRequest)의 추가한 날 순서만 봐서, 다른 기기에서 넣은 앨범이 이 기기 보관함에 아직 없거나
+    /// 추가한 날이 음악 앱의 '최근 추가'와 다르면 랙 앞쪽이 음악 앱과 달랐음. 실패하면 빈 목록(보관함 순서만)
+    nonisolated private static func recentlyAdded() async -> [Album] {
+        var out: [Album] = []
+        var path: String? = "/v1/me/library/recently-added?limit=25"
+        var pages = 0
+        while let pth = path, pages < 4 {
+            pages += 1
+            guard let url = URL(string: "https://api.music.apple.com" + pth),
+                  let resp = try? await MusicDataRequest(urlRequest: URLRequest(url: url)).response(),
+                  let obj = try? JSONSerialization.jsonObject(with: resp.data) as? [String: Any],
+                  let data = obj["data"] as? [[String: Any]] else { break }
+            for item in data where (item["type"] as? String) == "library-albums" {
+                if let d = try? JSONSerialization.data(withJSONObject: item), let a = try? JSONDecoder().decode(Album.self, from: d) { out.append(a) }
+            }
+            path = obj["next"] as? String
+        }
+        return out
+    }
+
+    /// 최근 추가(서버 순서)를 앞에, 나머지 보관함을 뒤에. 같은 앨범(제목·아티스트)은 하나만 — 이 기기 보관함에 있으면 그 앨범(재생·곡 목록용)을 씀
+    nonisolated private static func merge(_ recent: [Album], _ local: [Album]) -> [Album] {
+        func key(_ a: Album) -> String { (a.title + "\u{1}" + a.artistName).lowercased() }
+        var mine: [String: Album] = [:]
+        for a in local where mine[key(a)] == nil { mine[key(a)] = a }
+        var used = Set<String>()
+        var out: [Album] = []
+        for a in recent where used.insert(key(a)).inserted { out.append(mine[key(a)] ?? a) }
+        for a in local where used.insert(key(a)).inserted { out.append(a) }
+        return out
     }
 
     nonisolated private static func make(_ a: Album) -> LPAlbum {
@@ -2092,7 +2134,12 @@ final class ListeningRoom {
         t += dt
         lastHead = base.convert(position: head, from: root)
         // 앱을 켤 때 뒤에서 읽어 둔 새 목록은 앨범을 꺼내지 않고 가만있을 때만 바꿔 끼움
-        if phase == .idle && sel == nil && touches.isEmpty && !dragging { _ = lib.takeFresh() }
+        // 판이 플레이어에 얹혀 있는 동안(ready)도: 새 목록에 그 앨범이 있으면 바꿔 끼우고 새 번호로 다시 가리킴
+        // (0.5.84 까지는 랙이 완전히 빈손일 때만이라, 판을 걸어 둔 채면 새 목록이 끝내 안 들어왔음)
+        if touches.isEmpty && !dragging {
+            if phase == .idle && sel == nil { _ = lib.takeFresh() }
+            else if phase == .ready, let a = album, lib.takeFresh(keep: a.id) { sel = lib.albums.firstIndex(where: { $0.id == a.id }) }
+        }
         if libVersion != lib.version {
             libVersion = lib.version
             offset = min(offset, maxOffset)

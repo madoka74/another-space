@@ -16,7 +16,8 @@ struct AnotherSpaceApp: App {
                 }
         }
         .onChange(of: phase) { old, new in
-            if new == .active && old == .background { LPLibrary.shared.prefetch() }
+            // 앱을 다시 열 때마다(백그라운드뿐 아니라 비활성에서 돌아와도 — 앱이 살아 있던 채 다시 열면 .task 가 다시 돌지 않을 수 있음). 1분 안이면 건너뜀
+            if new == .active && old != .active { LPLibrary.shared.prefetch() }
         }
         .defaultSize(width: 1180, height: 780)
 

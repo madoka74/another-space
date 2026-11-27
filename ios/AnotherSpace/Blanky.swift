@@ -1016,7 +1016,11 @@ final class BlankyCrowd {
             let p = SIMD3<Float>(f.x, env.ground, f.z) + d * 1.05
             guard env.free(p, 1.0) else { continue }
             guard let ag = add(.fire, at: p, yaw: yawTo(-d), speed: 0) else { return }
-            ag.seat = 0.29 / ag.fig.H + 0.045                   // 둥근 통나무: 허벅지를 통나무 위에 (0.5.63 그대로)
+            // 둥근 통나무(아래 log: 축 높이 0.14m, 가운데 반지름 0.14m, 축이 엉덩이보다 불 반대쪽으로 4cm) 엉덩이 밑 윗면 = 0.14 + √(0.14²−0.04²) ≈ 0.274m.
+            // 0.5.85 까지는 윗면을 0.29m 로 잡고 엉덩이를 거기서 0.045(키 1 기준, 0.5.63 의자 값 — 의자에서 떠서 0.5.64~67 에 sitOn 으로 바꿈)만큼 더 올려
+            // 키 1.7m 면 엉덩이 아래 끝이 통나무에서 약 7cm 떠 있었음 → 의자와 같은 sitOn + 허벅지 눌러 펴기(seatY)
+            let top: Float = 0.14 + (0.14 * 0.14 - 0.04 * 0.04).squareRoot()
+            ag.seat = top / ag.fig.H + BlankyMesh.sitOn
             ag.foot = 0.4 / ag.fig.H
             // 앉은 통나무 (불과 나란히 가로로)
             let side = SIMD3<Float>(-d.z, 0, d.x)
@@ -1417,6 +1421,8 @@ final class BlankyCrowd {
     // MARK: 머무는 자세
     private func firePose(_ a: Agent) -> BlankyFigure.Pose {
         var p = BlankyFigure.sit(seat: a.seat, foot: a.foot, t: a.t)
+        p.seatY = a.seat - BlankyMesh.sitOn                 // 통나무 윗면: 그보다 내려가는 엉덩이·허벅지 살은 면 위로 폄
+        p.seatEdge = 0.06 / a.fig.H                         // 둥근 통나무라 엉덩이 앞 6cm 까지만 면이 높음 (그 앞은 둥글게 내려감)
         let rub = BK.bump(a.t.truncatingRemainder(dividingBy: 14), 2, 3, 6, 7)                       // 가끔 손을 비빔
         let w = 0.04 * sin(a.t * 0.7)
         p.lean = 0.25 + 0.04 * sin(a.t * 0.21)
