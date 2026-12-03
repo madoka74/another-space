@@ -115,7 +115,7 @@ final class LPLibrary {
     }
 
     nonisolated private static var cacheURL: URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("lp-albums.json")
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("lp-albums-2.json")   // 0.5.87: 0.5.86 이 저장한 목록(같은 앨범 두 번)은 쓰지 않음
     }
 
     nonisolated private static func loadCache() -> [LPAlbum]? {
@@ -181,15 +181,32 @@ final class LPLibrary {
         return out
     }
 
-    /// 최근 추가(서버 순서)를 앞에, 나머지 보관함을 뒤에. 같은 앨범(제목·아티스트)은 하나만 — 이 기기 보관함에 있으면 그 앨범(재생·곡 목록용)을 씀
+    /// 랙에 꽂는 앨범은 늘 이 기기 보관함 앨범만(이름·재생 모두 이 기기 것). 서버 '최근 추가'는 앞쪽 순서를 정하는 데만 씀.
+    /// 0.5.86 은 서버 앨범을 제목+아티스트 글자로 이 기기 앨범과 맞췄는데, 서버는 아티스트를 영어로(예: 알렉상드르 타로 → Alexandre Tharaud),
+    /// 이 기기는 한글로 줘서 한글 이름이 있는 앨범은 서로 다른 앨범으로 보고 서버 것(영어)을 앞에, 이 기기 것(한글)을 뒤에 한 번 더 꽂았음.
+    /// → 맞추기: ① 제목+아티스트(대소문자·띄어쓰기·문장부호 무시) ② 안 맞으면 제목만(이 기기 보관함에 그 제목이 하나뿐일 때)
+    ///   ③ 그래도 못 맞춘 서버 앨범은 꽂지 않음(이 기기 보관함 제자리 순서로 이미 들어 있거나, 아직 이 기기에 없는 앨범) — 같은 앨범이 두 번 꽂히지 않게.
+    ///   이 기기 앨범은 번호로 한 번만 씀.
     nonisolated private static func merge(_ recent: [Album], _ local: [Album]) -> [Album] {
-        func key(_ a: Album) -> String { (a.title + "\u{1}" + a.artistName).lowercased() }
-        var mine: [String: Album] = [:]
-        for a in local where mine[key(a)] == nil { mine[key(a)] = a }
-        var used = Set<String>()
+        func norm(_ s: String) -> String { String(String.UnicodeScalarView(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })) }
+        var byKey: [String: Int] = [:]
+        var byTitle: [String: [Int]] = [:]
+        for (i, a) in local.enumerated() {
+            let t = norm(a.title)
+            let k = t + "|" + norm(a.artistName)
+            if byKey[k] == nil { byKey[k] = i }
+            byTitle[t, default: []].append(i)
+        }
+        var used = Set<Int>()
         var out: [Album] = []
-        for a in recent where used.insert(key(a)).inserted { out.append(mine[key(a)] ?? a) }
-        for a in local where used.insert(key(a)).inserted { out.append(a) }
+        for r in recent {
+            let t = norm(r.title)
+            var hit = byKey[t + "|" + norm(r.artistName)]
+            if hit == nil, let c = byTitle[t], c.count == 1 { hit = c[0] }
+            guard let i = hit, used.insert(i).inserted else { continue }
+            out.append(local[i])
+        }
+        for (i, a) in local.enumerated() where !used.contains(i) { out.append(a) }
         return out
     }
 
