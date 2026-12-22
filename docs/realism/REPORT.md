@@ -2,8 +2,8 @@
 
 ## 성능 예산 (그림 메모리)
 
-그림 727장, 기기에서 펼치면 모두 2625.2MB (art 226.7MB, sky 497.7MB, tex 1900.8MB)
-  ✗ tex·sky 가 기준 2284.1MB 보다 5% 넘게 늘어남 (2398.6MB). 늘린 그림이 꼭 필요하면 python3 tools/check/realism.py --update-budget 로 기준을 올리고 WORKLOG 에 까닭을 적기
+그림 715장, 기기에서 펼치면 모두 2356.8MB (art 226.7MB, sky 497.7MB, tex 1632.4MB)
+  tex·sky 2130.2MB: 기준 2284.1MB 안 (한도 2398.3MB)
   큰 그림: tex/far_mtn.png 4096×1024, tex/far_mtn_a.png 4096×1024, tex/far_mtn_ln.png 4096×1024, tex/far_mtn_lna.png 4096×1024, tex/far_peaks.png 4096×1024, tex/far_peaks_a.png 4096×1024
 
 ## 하늘의 해 방향 (앱 그늘 방향 135°와 같아야 함)
