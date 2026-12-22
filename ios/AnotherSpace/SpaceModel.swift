@@ -50,6 +50,30 @@ struct ShapeRec: Codable, Identifiable, Equatable, Hashable {
     var v0: Float
     var u1: Float
     var v1: Float
+    /// v0.5.89부터: 손으로 정한 변 (비트 1 u0 · 2 v0 · 4 u1 · 8 v1) — 화살표로 옮기기·폭/깊이 입력·끌기로 정한 변.
+    /// 자동 정리(tidy)는 이 변을 옮기지 않고, 이웃 사각형이 이 변에 맞춰 옴. 없으면(예전 파일·스캔 제안) 모두 자동
+    var pin: Int? = nil
+
+    static let pinU0 = 1, pinV0 = 2, pinU1 = 4, pinV1 = 8, pinAll = 15
+    func pinned(_ bit: Int) -> Bool { (pin ?? 0) & bit != 0 }
+    mutating func addPin(_ bits: Int) { pin = (pin ?? 0) | bits }
+
+    /// 모서리 i 를 q 로 끌었을 때 (맞은편 모서리는 그대로, 20cm 보다 작아지지 않게). 끈 모서리의 두 변을 손으로 정한 변으로 표시
+    func draggingCorner(_ i: Int, to q: SIMD2<Float>) -> ShapeRec {
+        let opp = corner((i + 2) % 4)
+        // 맞은편 변이 손으로 정한 것이었는지 (끈 뒤 뒤집혀도 그 변을 따라감)
+        let oppU = i == 0 || i == 3 ? pinned(Self.pinU1) : pinned(Self.pinU0)
+        let oppV = i == 0 || i == 1 ? pinned(Self.pinV1) : pinned(Self.pinV0)
+        var t = ShapeRec.span(id: id, room: room, opp, q)
+        if t.width < 0.2 { if q.x < opp.x { t.u0 = opp.x - 0.2 } else { t.u1 = opp.x + 0.2 } }
+        if t.depth < 0.2 { if q.y < opp.y { t.v0 = opp.y - 0.2 } else { t.v1 = opp.y + 0.2 } }
+        let oppIsU0 = t.u0 == opp.x, oppIsV0 = t.v0 == opp.y
+        var bits = (oppIsU0 ? Self.pinU1 : Self.pinU0) | (oppIsV0 ? Self.pinV1 : Self.pinV0)
+        if oppU { bits |= oppIsU0 ? Self.pinU0 : Self.pinU1 }
+        if oppV { bits |= oppIsV0 ? Self.pinV0 : Self.pinV1 }
+        t.pin = bits
+        return t
+    }
 
     var isDoor: Bool { room == 0 }
     var width: Float { u1 - u0 }
@@ -248,12 +272,17 @@ struct SpaceData: Equatable {
     // MARK: 이음새 자동 정리
     /// 사각형들을 깔끔하게: ①5cm 단위로 ②서로 다른 사각형 사이 30cm 안의 틈·겹침은 가운데에서 딱 붙임(사이에 벽 한 장만 섬)
     /// ③(full) 8cm 안으로 거의 한 줄인 변들은 한 줄로 ④문·통로는 두 방 경계에 맞춤 — 붙은 방이면 경계를 가로질러 20cm, 틈이 있으면 그 틈을 꼭 맞게 채움
+    /// (0.5.89) 손으로 정한 변(ShapeRec.pin)은 어느 단계에서도 옮기지 않음 — 맞닿은 이웃이 그 변에 맞춰 옴.
+    /// 예전엔 화살표·폭 입력·끌기로 일부러 정한 자리도 정리를 누르면 가운데로 되돌아갔고, '어긋난 곳'으로 계속 표시됐음
     mutating func tidy(full: Bool) {
         guard var list = rec.shapes, !list.isEmpty else { return }
         func r5(_ x: Float) -> Float { (x / 0.05).rounded() * 0.05 }
         for i in list.indices {
-            list[i].u0 = r5(list[i].u0); list[i].u1 = r5(list[i].u1)
-            list[i].v0 = r5(list[i].v0); list[i].v1 = r5(list[i].v1)
+            let s = list[i]
+            if !s.pinned(ShapeRec.pinU0) { list[i].u0 = r5(s.u0) }
+            if !s.pinned(ShapeRec.pinU1) { list[i].u1 = r5(s.u1) }
+            if !s.pinned(ShapeRec.pinV0) { list[i].v0 = r5(s.v0) }
+            if !s.pinned(ShapeRec.pinV1) { list[i].v1 = r5(s.v1) }
         }
         func overlap(_ a0: Float, _ a1: Float, _ b0: Float, _ b1: Float) -> Float { min(a1, b1) - max(a0, b0) }
         let rooms = list.indices.filter { !list[$0].isDoor }
@@ -265,12 +294,15 @@ struct SpaceData: Equatable {
             for i in rooms {
                 for j in rooms where j != i {
                     let a = list[i], b = list[j]
-                    if overlap(a.v0, a.v1, b.v0, b.v1) > 0.2, abs(a.u1 - b.u0) <= 0.3, a.u0 < b.u0, a.u1 < b.u1 {
-                        let m = r5((a.u1 + b.u0) / 2)
+                    // 한쪽만 손으로 정했으면 다른 쪽이 그 변에 맞춤, 둘 다 손으로 정했으면 그대로
+                    let pa = a.pinned(ShapeRec.pinU1), pb = b.pinned(ShapeRec.pinU0)
+                    if !(pa && pb), overlap(a.v0, a.v1, b.v0, b.v1) > 0.2, abs(a.u1 - b.u0) <= 0.3, a.u0 < b.u0, a.u1 < b.u1 {
+                        let m = pa ? a.u1 : (pb ? b.u0 : r5((a.u1 + b.u0) / 2))
                         list[i].u1 = m; list[j].u0 = m
                     }
-                    if overlap(a.u0, a.u1, b.u0, b.u1) > 0.2, abs(a.v1 - b.v0) <= 0.3, a.v0 < b.v0, a.v1 < b.v1 {
-                        let m = r5((a.v1 + b.v0) / 2)
+                    let qa = a.pinned(ShapeRec.pinV1), qb = b.pinned(ShapeRec.pinV0)
+                    if !(qa && qb), overlap(a.u0, a.u1, b.u0, b.u1) > 0.2, abs(a.v1 - b.v0) <= 0.3, a.v0 < b.v0, a.v1 < b.v1 {
+                        let m = qa ? a.v1 : (qb ? b.v0 : r5((a.v1 + b.v0) / 2))
                         list[i].v1 = m; list[j].v0 = m
                     }
                 }
@@ -281,7 +313,12 @@ struct SpaceData: Equatable {
         if full {
             for axisU in [true, false] {
                 var vals: [Float] = []
-                for s in list { vals += axisU ? [s.u0, s.u1] : [s.v0, s.v1] }
+                var fixed: [Float] = []                 // 손으로 정한 변 (묶음이 이 값으로 모임)
+                for s in list {
+                    vals += axisU ? [s.u0, s.u1] : [s.v0, s.v1]
+                    if axisU { if s.pinned(ShapeRec.pinU0) { fixed.append(s.u0) }; if s.pinned(ShapeRec.pinU1) { fixed.append(s.u1) } }
+                    else { if s.pinned(ShapeRec.pinV0) { fixed.append(s.v0) }; if s.pinned(ShapeRec.pinV1) { fixed.append(s.v1) } }
+                }
                 vals.sort()
                 var groups: [[Float]] = []
                 // (0.5.88) 한 묶음 전체가 8cm 안이어야 함. 예전엔 바로 앞 값과 8cm 안이면 계속 이어 붙여(사슬), 4.0·4.05·4.1·4.15·4.2…처럼
@@ -291,18 +328,27 @@ struct SpaceData: Equatable {
                 }
                 func target(_ x: Float) -> Float {
                     for g in groups where g.count > 1 && x >= g[0] - 1e-4 && x <= g[g.count - 1] + 1e-4 {
+                        // 묶음 안에 손으로 정한 변이 있으면 그 값(가장 가까운 것)으로, 없으면 가운데 값
+                        let f = fixed.filter { $0 >= g[0] - 1e-4 && $0 <= g[g.count - 1] + 1e-4 }
+                        if let near = f.min(by: { abs($0 - x) < abs($1 - x) }) { return near }
                         return r5(g.reduce(0, +) / Float(g.count))
                     }
                     return x
                 }
                 for i in list.indices {
-                    if axisU { list[i].u0 = target(list[i].u0); list[i].u1 = target(list[i].u1) }
-                    else { list[i].v0 = target(list[i].v0); list[i].v1 = target(list[i].v1) }
+                    let s = list[i]
+                    if axisU {
+                        if !s.pinned(ShapeRec.pinU0) { list[i].u0 = target(s.u0) }
+                        if !s.pinned(ShapeRec.pinU1) { list[i].u1 = target(s.u1) }
+                    } else {
+                        if !s.pinned(ShapeRec.pinV0) { list[i].v0 = target(s.v0) }
+                        if !s.pinned(ShapeRec.pinV1) { list[i].v1 = target(s.v1) }
+                    }
                 }
             }
         }
         // ④ 문·통로 맞추기
-        for di in list.indices where list[di].isDoor {
+        for di in list.indices where list[di].isDoor && (list[di].pin ?? 0) == 0 {      // 손으로 정한 문은 그대로
             let d = list[di]
             // 한 방 안의 문(방을 나누지 않은 실제 문 자리): 15cm 안에 다른 방이 없으면 그대로 둠
             let touching = Set(rooms.filter { overlap(list[$0].u0, list[$0].u1, d.u0 - 0.15, d.u1 + 0.15) > 0

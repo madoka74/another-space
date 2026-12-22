@@ -87,6 +87,7 @@ final class EditModel {
             for s in d.shapes where ids.contains(s.id) {
                 var t = s
                 t.u0 += du; t.u1 += du; t.v0 += dv; t.v1 += dv
+                t.addPin(ShapeRec.pinAll)                        // 손으로 옮긴 자리: 정리가 되돌리지 않음
                 d.updateShape(t)
             }
         }
@@ -96,8 +97,8 @@ final class EditModel {
     func resize(_ id: Int, w: Float?, d dd: Float?) {
         change { d in
             guard var t = d.shapes.first(where: { $0.id == id }) else { return }
-            if let w { t.u1 = t.u0 + w }
-            if let dd { t.v1 = t.v0 + dd }
+            if let w { t.u1 = t.u0 + w; t.addPin(ShapeRec.pinU1) }       // 손으로 정한 폭·깊이: 정리가 되돌리지 않음
+            if let dd { t.v1 = t.v0 + dd; t.addPin(ShapeRec.pinV1) }
             d.updateShape(t)
         }
     }

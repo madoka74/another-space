@@ -366,10 +366,7 @@ struct MapEditView: View {
         case .corner(let id, let i, let s)?:
             guard dragMoved else { return }
             let (q, gs) = snap(p, V, excluding: id)
-            let opp = s.corner((i + 2) % 4)
-            var t = ShapeRec.span(id: s.id, room: s.room, opp, q)
-            if t.width < 0.2 { if q.x < opp.x { t.u0 = opp.x - 0.2 } else { t.u1 = opp.x + 0.2 } }
-            if t.depth < 0.2 { if q.y < opp.y { t.v0 = opp.y - 0.2 } else { t.v1 = opp.y + 0.2 } }
+            let t = s.draggingCorner(i, to: q)              // 끈 모서리의 두 변은 손으로 정한 변 (정리가 되돌리지 않음)
             guides = gs
             m.data?.updateShape(t)
         case .create(let a, let hadPin)?:
@@ -383,7 +380,9 @@ struct MapEditView: View {
             var t = s
             let dd = p - start
             t.u0 += dd.x; t.u1 += dd.x; t.v0 += dd.y; t.v1 += dd.y
-            let (u, gs) = snapMove(t, V)
+            let (moved, gs) = snapMove(t, V)
+            var u = moved
+            u.addPin(ShapeRec.pinAll)                       // 손으로 옮긴 자리: 정리가 되돌리지 않음
             guides = gs
             if !sel.contains(id) { sel = [id] }
             m.data?.updateShape(u)
