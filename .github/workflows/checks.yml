@@ -58,7 +58,9 @@ jobs:
   # 경고 검사는 늘어난 경고를 알려 주지만 TestFlight 를 막지는 않음 (시뮬레이터 도구 내려받기 같은 바깥 사정으로 빌드가 멈추지 않게)
   # ios.yml 에서 부를 땐 돌지 않음 (0.5.88 첫 빌드 때 macos-26 자리가 없어 15분 기다리다 취소되며 빌드가 막혔음) — 매일 새벽·손으로 돌림
   warnings:
-    if: ${{ github.event_name != 'push' || inputs.warnings }}
+    # 0.5.93: ios.yml 을 손으로 돌리면(workflow_dispatch) 불려 온 이 검사도 event 가 push 가 아니라 돌았고, 맥 자리가 없어 취소되며
+    # 빌드까지 건너뜀 (Actions 148). 불려 올 때의 github 정보는 부른 쪽 것이라 workflow 이름으로 이 검사를 직접 돌린 때만 고름
+    if: ${{ inputs.warnings || (github.event_name != 'push' && github.workflow == '자동 검사') }}
     runs-on: macos-26
     timeout-minutes: 50
     continue-on-error: true
