@@ -153,9 +153,17 @@ enum Align {
             }
         }
         cands.sort { $0.sc < $1.sc }
+        // 다듬을 후보 6개: 점수 순으로 고르되, 이미 고른 것과 같은 자리(1m·10° 안 — 아래 '헷갈림' 검사와 같은 기준)는 건너뜀.
+        // (0.5.88) 예전엔 같은 자리를 각도만 0.5°씩 달리한 후보들이 6개를 다 차지해, 직사각형 방 하나만 둘러보면
+        // 180° 돌린 자리가 똑같이 맞는데도 헷갈림 검사가 그 자리를 보지 못하고 틀린 쪽을 맞았다고 확신할 수 있었음
+        var picked: [Cand] = []
+        for c in cands where picked.count < 6 {
+            if picked.contains(where: { simd_distance($0.d, c.d) <= 1 && abs(remainder($0.th - c.th, 2 * .pi)) <= 10 * .pi / 180 }) { continue }
+            picked.append(c)
+        }
         // 좋은 후보 몇 개를 촘촘히 다듬음 (모든 점으로)
         var refined: [Cand] = []
-        for c0 in cands.prefix(6) {
+        for c0 in picked {
             var c = c0
             c.sc = score(all, c.th, c.d, M)
             var step: Float = 0.1, astep: Float = 0.25 * .pi / 180

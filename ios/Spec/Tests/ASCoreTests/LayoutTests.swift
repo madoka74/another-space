@@ -51,6 +51,9 @@ final class LayoutTests: XCTestCase {
         for s in d.shapes where !s.isDoor && s.width >= 0.2 && s.depth >= 0.2 {
             let c = s.center
             guard d.shapeAt(c)?.id == s.id else { continue }
+            // 배치는 5cm 칸이라, 다른 방 사각형 가장자리에서 한 칸 안이면 어느 방이 될지 칸 반올림에 달림 → 검사 밖
+            let m: Float = Layout.res * 1.2
+            if d.shapes.contains(where: { $0.id != s.id && !$0.isDoor && c.x > $0.u0 - m && c.x < $0.u1 + m && c.y > $0.v0 - m && c.y < $0.v1 + m }) { continue }
             if let i = cell(L, c), !(L.walk[i] == 1 && Int(L.owner[i]) == s.room) {
                 out.append("방 \(s.room) 사각형 \(s.id) 가운데가 그 방의 걸을 수 있는 칸이 아님 (칸 walk \(L.walk[i]) owner \(L.owner[i]), 배치 \(L.W)×\(L.H) 원점 \(L.u0),\(L.v0)) \(ctx)\n  사각형들: \(dump(d))")
             } else if cell(L, c) == nil {

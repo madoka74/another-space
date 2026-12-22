@@ -48,12 +48,18 @@ enum Gen {
             }
             if Bool.random(using: &g) { a = SIMD2<Float>(r5(a.x), r5(a.y)) }
             let b = a + SIMD2<Float>(w, h)
+            // 실제 집처럼: 다른 방과 20cm 넘게 겹치는 자리는 쓰지 않음 (그리다 조금 겹치는 정도만)
+            let cand = ShapeRec.span(id: -1, room: 1, a, b)
+            if placed.contains(where: { min(cand.u1, $0.u1) - max(cand.u0, $0.u0) > 0.2 && min(cand.v1, $0.v1) - max(cand.v0, $0.v0) > 0.2 }) { continue }
             if let id = d.addShape(a, b), let s = d.shapes.first(where: { $0.id == id }) { placed.append(s) }
             // ㄱ자 방: 같은 방에 사각형 하나 더
             if Bool.random(using: &g) && Bool.random(using: &g), let last = placed.last {
                 let extra = SIMD2<Float>(last.u0, last.v1)
-                if let id2 = d.addShape(extra, extra + SIMD2<Float>(f(&g, 0.8, 2.5), f(&g, 0.8, 2.0))) {
+                let ext = ShapeRec.span(id: -1, room: 1, extra, extra + SIMD2<Float>(f(&g, 0.8, 2.5), f(&g, 0.8, 2.0)))
+                if !placed.contains(where: { min(ext.u1, $0.u1) - max(ext.u0, $0.u0) > 0.2 && min(ext.v1, $0.v1) - max(ext.v0, $0.v0) > 0.2 }),
+                   let id2 = d.addShape(SIMD2<Float>(ext.u0, ext.v0), SIMD2<Float>(ext.u1, ext.v1)) {
                     d.combine([last.id, id2])
+                    if let s2 = d.shapes.first(where: { $0.id == id2 }) { placed.append(s2) }
                 }
             }
         }
