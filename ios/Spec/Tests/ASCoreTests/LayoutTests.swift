@@ -8,7 +8,7 @@ final class LayoutTests: XCTestCase {
 
     /// 실패했을 때 그 집을 그대로 다시 볼 수 있게 사각형 목록을 글로
     static func dump(_ d: SpaceData) -> String {
-        d.shapes.map { "[\($0.id) 방\($0.room) \($0.u0),\($0.v0)~\($0.u1),\($0.v1)]" }.joined(separator: " ")
+        d.shapes.map { "[\($0.id) 방\($0.room) \($0.u0),\($0.v0)~\($0.u1),\($0.v1)\(($0.pin ?? 0) != 0 ? " 손\($0.pin!)" : "")]" }.joined(separator: " ")
     }
 
     static func cell(_ L: Layout, _ p: SIMD2<Float>) -> Int? {

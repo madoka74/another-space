@@ -126,7 +126,11 @@ final class PinTests: XCTestCase {
                 failures += LayoutTests.check(e, "손으로 정한 변 + 정리 " + seedNote(seed))
                 // 한 번 정리한 뒤엔 '어긋난 곳'이 남지 않음
                 let left = Self.issues(e)
-                if !full && !left.isEmpty { failures.append("정리 뒤에도 어긋난 곳 \(left) \(seedNote(seed))\n  \(LayoutTests.dump(e))") }
+                if !full && !left.isEmpty {
+                    var e2 = e
+                    e2.tidy(full: false)
+                    failures.append("정리 뒤에도 어긋난 곳 \(left) \(seedNote(seed))\n  정리 전: \(LayoutTests.dump(d))\n  한 번: \(LayoutTests.dump(e))\n  두 번: \(LayoutTests.dump(e2))")
+                }
             }
             if failures.count > 20 { break }
         }
