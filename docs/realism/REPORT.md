@@ -33,24 +33,24 @@
 
 ## 실사 무늬 크기 (Poly Haven 실제 크기 대비 앱에서 보이는 배율, 0.7~1.45 밖이면 !)
 
-  ! camp     floor  grass        한 장 1.8m, 사진 실제 15.00×15.00m → 앱이 0.12배로 보임
+  ✓ camp     floor  grass        한 장 2.0m, 사진 실제 2.00×2.00m → 앱이 1.00배로 보임
   ✓ camp     prop   bark         한 장 0.8m, 사진 실제 1.00×1.00m → 앱이 0.80배로 보임
-  ! camp     ground grass        한 장 2.2m, 사진 실제 15.00×15.00m → 앱이 0.15배로 보임
+  ✓ camp     ground grass        한 장 2.2m, 사진 실제 2.00×2.00m → 앱이 1.10배로 보임
   ✓ forest   floor  moss         한 장 1.6m, 사진 실제 2.14×2.14m → 앱이 0.75배로 보임
   ✓ forest   prop   mossrock     한 장 2.1m, 사진 실제 3.00×3.00m → 앱이 0.70배로 보임
   ✓ forest   ground moss         한 장 2.0m, 사진 실제 2.14×2.14m → 앱이 0.93배로 보임
   ✓ valley   floor  pebble       한 장 1.7m, 사진 실제 2.16×2.16m → 앱이 0.79배로 보임
-  ! valley   prop   rock         한 장 0.9m, 사진 실제 50.00×50.00m → 앱이 0.02배로 보임
+  ✓ valley   prop   rock         한 장 2.0m, 사진 실제 2.70×2.70m → 앱이 0.74배로 보임
   ✓ valley   ground pebble       한 장 1.8m, 사진 실제 2.16×2.16m → 앱이 0.83배로 보임
-  ! sea      floor  sand         한 장 2.0m, 사진 실제 15.00×15.00m → 앱이 0.13배로 보임
-  ! sea      ground sand         한 장 2.4m, 사진 실제 15.00×15.00m → 앱이 0.16배로 보임
+  ✓ sea      floor  sand         한 장 2.0m, 사진 실제 2.00×2.00m → 앱이 1.00배로 보임
+  ✓ sea      ground sand         한 장 2.4m, 사진 실제 2.00×2.00m → 앱이 1.20배로 보임
   ✓ village  floor  dirt         한 장 1.8m, 사진 실제 2.07×2.07m → 앱이 0.87배로 보임
-  ! village  ground grass        한 장 2.2m, 사진 실제 15.00×15.00m → 앱이 0.15배로 보임
+  ✓ village  ground grass        한 장 2.2m, 사진 실제 2.00×2.00m → 앱이 1.10배로 보임
   ✓ city     prop   concrete     한 장 2.2m, 사진 실제 3.00×3.00m → 앱이 0.73배로 보임
   ✓ cafe     floor  planks_dark  한 장 1.6m, 사진 실제 2.00×2.00m → 앱이 0.80배로 보임
   ✓ cafe     wall   brick        한 장 1.6m, 사진 실제 1.40×1.40m → 앱이 1.14배로 보임
   ✓ cafe     prop   walnut       한 장 0.8m, 사진 실제 1.00×1.00m → 앱이 0.80배로 보임
-  ! gallery  ground grass        한 장 2.2m, 사진 실제 15.00×15.00m → 앱이 0.15배로 보임
+  ✓ gallery  ground grass        한 장 2.2m, 사진 실제 2.00×2.00m → 앱이 1.10배로 보임
   ✓ music    prop   walnut       한 장 0.8m, 사진 실제 1.00×1.00m → 앱이 0.80배로 보임
   ✓ home     floor  planks       한 장 1.6m, 사진 실제 1.34×1.34m → 앱이 1.19배로 보임
   ✓ home     prop   oak          한 장 0.9m, 사진 실제 1.00×1.00m → 앱이 0.90배로 보임
