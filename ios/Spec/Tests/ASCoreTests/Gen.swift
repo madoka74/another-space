@@ -77,6 +77,16 @@ enum Gen {
         return d
     }
 
+    /// 검사에서 실패했던 집을 그대로 (사각형 [번호, 방, u0, v0, u1, v1]). 방 기록은 사각형의 방 번호로 만듦
+    static func fromList(_ list: [(Int, Int, Float, Float, Float, Float)]) -> SpaceData {
+        var d = empty(w: 200, h: 200)
+        d.rec.shapes = list.map { ShapeRec(id: $0.0, room: $0.1, u0: $0.2, v0: $0.3, u1: $0.4, v1: $0.5) }
+        for r in Set(list.map(\.1)).subtracting([0]).sorted() {
+            d.rec.rooms.append(RoomRec(id: r, name: "공간 \(r)", place: "home", weather: "clear", time: "night", ceil: 2.4))
+        }
+        return d
+    }
+
     /// 사각형들을 스캔 격자에 그린 것처럼 kind(바닥·벽)·room 격자를 채움 (proposeShapes·Align 검사용)
     static func rasterize(_ d: inout SpaceData) {
         let W = d.w, H = d.h, c = d.rec.cell

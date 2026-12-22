@@ -137,6 +137,32 @@ final class SpaceModelTests: XCTestCase {
         XCTAssert(failures.isEmpty, failures.prefix(20).joined(separator: "\n"))
     }
 
+    /// 0.5.88 에서 고친 것 (검사가 찾은 집 그대로) — 다시 생기면 실패
+    /// ① 이음새 정리(전체)의 '한 줄 맞추기'가 4.0~4.25m 에 촘촘한 변들을 사슬처럼 한 묶음으로 모아 문 17 이 납작해졌음
+    func testRegressionTidyChainFlattenedDoor() {
+        var d = Gen.fromList([
+            (1, 1, 1.45, 0.95, 6.7, 4.25), (2, 1, 1.55, 4.25, 2.35, 6.0), (3, 2, 6.7, 2.25, 9.2, 4.7), (4, 3, 0.7, 4.15, 1.55, 5.65),
+            (5, 4, 1.1, 6.0, 5.25, 10.15), (6, 4, 1.1, 10.15, 2.05, 11.1), (7, 5, 9.2, 2.7, 11.6, 4.1), (8, 6, 11.6, 2.05, 16.5, 4.05),
+            (9, 7, 5.25, 5.45, 10.15, 7.6), (10, 7, 5.25, 7.6, 7.2, 8.6), (11, 0, 5.15, 8.2, 5.35, 8.6), (12, 0, 1.1, 5.65, 1.55, 6.0),
+            (13, 0, 1.3, 4.05, 2.3, 4.5), (14, 0, 1.0, 10.8, 1.7, 11.4), (15, 0, 14.2, 3.9, 15.3, 4.15), (16, 0, 9.1, 2.8, 9.3, 3.75),
+            (17, 0, 10.25, 4.0, 11.35, 4.2), (18, 0, 1.6, 5.9, 2.35, 6.1), (19, 0, 6.6, 3.35, 6.8, 4.25),
+        ])
+        d.tidy(full: true)
+        XCTAssert(Self.shapesSane(d, "").isEmpty, Self.shapesSane(d, "").joined(separator: "\n"))
+    }
+
+    /// ② 세 사각형이 한 줄에서 만나면 정리가 3번 되풀이로 끝나지 않아, 정리를 다시 하면 또 5cm 움직였음
+    func testRegressionTidySettlesAtJunction() {
+        var d = Gen.fromList([
+            (1, 1, 1.1, 1.3, 3.5716882, 4.3953786), (2, 1, 1.1, 4.3953786, 2.2141018, 5.4078164), (3, 2, 3.3896594, 1.9798926, 8.194925, 4.6429296),
+            (4, 3, 3.0, 4.6, 8.118397, 9.358115), (5, 3, 3.0, 9.358115, 4.1289797, 11.267146), (6, 0, 3.2795768, 2.0162206, 3.8637996, 3.1264186),
+        ])
+        d.tidy(full: false)
+        var t = d
+        t.tidy(full: false)
+        XCTAssertEqual(d.shapes, t.shapes, "정리 두 번째에 또 바뀜:\n한 번 \(LayoutTests.dump(d))\n두 번 \(LayoutTests.dump(t))")
+    }
+
     /// 예전 버전이 저장한 space.json 을 지금 앱이 읽을 수 있는지 (빠진 칸이 있어도)
     func testOldSaveFormatsDecode() throws {
         let v01 = #"{"id":"a","name":"집","at":1,"cell":0.1,"angle":0.2,"ox":1,"oz":2,"w":10,"h":12,"floorY":-1.4,"anchors":[{"a":"x","p":[1,2,3]}],"rooms":[{"id":1,"name":"공간 1","place":"forest","weather":"clear","time":"dawn","ceil":2.4}]}"#

@@ -257,8 +257,11 @@ struct SpaceData: Equatable {
         }
         func overlap(_ a0: Float, _ a1: Float, _ b0: Float, _ b1: Float) -> Float { min(a1, b1) - max(a0, b0) }
         let rooms = list.indices.filter { !list[$0].isDoor }
-        // ② 틈·겹침 붙이기 (몇 번 되풀이: 한 변이 여러 이웃과 맞닿을 수 있음)
-        for _ in 0..<3 {
+        // ② 틈·겹침 붙이기 (되풀이: 한 변이 여러 이웃과 맞닿을 수 있음).
+        // (0.5.88) 예전엔 3번만 해서, 세 사각형이 한 줄에서 만나면 끝나지 않은 채 멈춤 → 정리를 다시 누를 때마다 또 5cm씩 움직이고
+        // 방 구성 화면의 '정리하면 바뀔 곳' 표시가 정리 뒤에도 남았음. 더 바뀌지 않을 때까지(최대 20번)
+        for _ in 0..<20 {
+            let before = list
             for i in rooms {
                 for j in rooms where j != i {
                     let a = list[i], b = list[j]
@@ -272,6 +275,7 @@ struct SpaceData: Equatable {
                     }
                 }
             }
+            if list == before { break }
         }
         // ③ 거의 한 줄인 변 맞추기
         if full {
@@ -280,8 +284,10 @@ struct SpaceData: Equatable {
                 for s in list { vals += axisU ? [s.u0, s.u1] : [s.v0, s.v1] }
                 vals.sort()
                 var groups: [[Float]] = []
+                // (0.5.88) 한 묶음 전체가 8cm 안이어야 함. 예전엔 바로 앞 값과 8cm 안이면 계속 이어 붙여(사슬), 4.0·4.05·4.1·4.15·4.2…처럼
+                // 촘촘한 변들이 수십 cm 한 묶음이 되어 한 값으로 모임 → 그 안의 20cm 문 사각형 위아래 변이 같은 값이 되어 납작해졌음(문이 사라짐)
                 for x in vals {
-                    if var g = groups.last, let last = g.last, x - last <= 0.08 { g.append(x); groups[groups.count - 1] = g } else { groups.append([x]) }
+                    if var g = groups.last, let first = g.first, x - first <= 0.08 { g.append(x); groups[groups.count - 1] = g } else { groups.append([x]) }
                 }
                 func target(_ x: Float) -> Float {
                     for g in groups where g.count > 1 && x >= g[0] - 1e-4 && x <= g[g.count - 1] + 1e-4 {

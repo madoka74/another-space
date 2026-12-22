@@ -131,6 +131,7 @@ final class AlignTests: XCTestCase {
         XCTAssert(wrong.isEmpty, wrong.prefix(10).joined(separator: "\n"))
     }
 
+    /// 0.5.88 에서 고친 것: 직사각형 방 하나만 본 seed 10 — 180° 돌린 자리를 맞았다고 확신했음 (runAlign 의 seed 묶음에 들어 있음)
     func testAlignWholeHouse() { runAlign(onlyRoom: false) }
     func testAlignOneRoom() { runAlign(onlyRoom: true) }
 
