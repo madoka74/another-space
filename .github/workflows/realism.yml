@@ -6,6 +6,8 @@
 name: 사실감 점검
 on:
   workflow_dispatch:
+    inputs:
+      candidates: { description: 'Poly Haven 무늬 후보 모음 (예: grass:1-5 sand:1-5)', required: false, default: '' }
   push:
     branches: [main]
     paths: ['tools/make_assets.py', 'tools/fetch_env.py', 'tools/check/realism.py', 'ios/AnotherSpace/Worlds.swift',
@@ -38,6 +40,11 @@ jobs:
           set -o pipefail
           rm -rf docs/realism
           "$RUNNER_TEMP/venv/bin/python" tools/check/realism.py --out docs/realism 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 바꿀 실사 무늬 후보 모음 (손으로 돌릴 때만)
+        if: ${{ inputs.candidates }}
+        env: { CANDS: '${{ inputs.candidates }}' }
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" tools/check/ph_candidates.py docs/realism $CANDS
       - name: 결과 그림을 저장소에 올림 (docs/realism)
         if: always()
         run: |
@@ -47,9 +54,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/realism tools/check/budget_baseline.json 2>/dev/null || git add docs/realism
           git diff --cached --quiet && { echo "바뀐 것 없음"; exit 0; }
+          git stash -q --keep-index -u || true            # 빌드 때 만든 그림(올리지 않음)을 치워 둠
           git commit -q -m "사실감 점검 결과 (${GITHUB_SHA::7}) [skip ci]"
           for i in 1 2 3 4; do
-            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            git pull -q --rebase --autostash origin main && git push -q origin HEAD:main && exit 0
             sleep 5
           done
           exit 1
