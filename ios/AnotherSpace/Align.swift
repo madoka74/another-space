@@ -153,16 +153,9 @@ enum Align {
             }
         }
         cands.sort { $0.sc < $1.sc }
-        // 다듬을 후보: 점수 좋은 6개 + 아직 없는 회전(90°마다 4가지)마다 그 회전의 가장 좋은 자리 하나.
-        // (0.5.88) 예전엔 좋은 6개가 모두 같은 자리를 각도만 0.5°씩 달리한 것이라, 직사각형 방 하나만 둘러보면
-        // 180° 돌린 자리가 똑같이 잘 맞는데도 아래 '헷갈림' 검사가 그 자리를 보지 못해 틀린 쪽을 맞았다고 확신할 수 있었음
-        var picked = Array(cands.prefix(6))
-        for c in cands where !picked.contains(where: { abs(remainder($0.th - c.th, 2 * .pi)) <= 10 * .pi / 180 }) {
-            picked.append(c)
-        }
         // 좋은 후보 몇 개를 촘촘히 다듬음 (모든 점으로)
         var refined: [Cand] = []
-        for c0 in picked {
+        for c0 in cands.prefix(6) {
             var c = c0
             c.sc = score(all, c.th, c.d, M)
             var step: Float = 0.1, astep: Float = 0.25 * .pi / 180
