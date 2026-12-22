@@ -387,8 +387,10 @@ def bands_of(place, room_r=4.0):
     nxt = re.search(r'\n\s*(case "|default:)', seg[len(key):])
     seg = seg[:len(key) + nxt.start()] if nxt else seg
     out = []
-    for m in re.finditer(r'Band\(tex: "(\w+)"[^)]*?radius: ([\d.]+)(, relative: true)?, height: ([\d.]+), base: ([-\d.]+), aspect: ([\d.]+), layer: (\d)\)', seg):
+    for m in re.finditer(r'Band\(tex: "(\w+)"[^)]*?radius: ([\d.]+)(, relative: true)?, height: ([\d.]+), base: ([-\d.]+), aspect: ([\d.]+), layer: (\d)(?:, nightOnly: true)?\)', seg):
         asp[m.group(1)] = float(m.group(6))
+        if 'nightOnly: true' in m.group(0):
+            continue                                   # 밤에만 쓰는 띠 (미리보기는 불 켜진 창 띠를 그리지 않음)
         r = float(m.group(2)) + (room_r if m.group(3) else 0)
         out.append((m.group(1), r, float(m.group(4)), float(m.group(5)), int(m.group(7))))
     return out

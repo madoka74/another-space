@@ -625,6 +625,11 @@ def photo_treeline(name, fallback):
     alpha = 1 - skyness
     alpha[el < 0] = 1
     save_png(name, a * 255, alpha)
+    # 직접 그린 나무 띠는 앱이 더 부르지 않음 → 앱에 담지 않음 (담기는 그림 메모리를 늘리지 않게 — 성능 예산 검사)
+    for suf in ('', '_a'):
+        fp = os.path.join(OUT, 'tex', fallback + suf + '.png')
+        if os.path.exists(fp):
+            os.remove(fp)
     print('  숲 띠(실사):', name, '←', pid, (W, H), flush=True)
 
 
@@ -3215,7 +3220,7 @@ def main():
         'bands': lambda: (
             band_far_mountains('far_mtn', 101, (176, 190, 210)),
             band_far_mountains('far_peaks', 111, (160, 172, 190), snow=True),
-            band_ridge_pines('mid_ridge', 121, (70, 92, 96)),
+            # mid_ridge(한 빛 능선)는 0.5.91 부터 앱이 쓰지 않음 (실사 언덕 pano_hills 로) — 만들지 않음
             band_trees('near_pines', 131, 'pine'),
             band_trees('near_broad', 141, 'broad', count=110, dark=(22, 38, 20), lit=(86, 120, 56)),
             photo_treeline('photo_pines', 'near_pines'), photo_treeline('photo_broad', 'near_broad'),

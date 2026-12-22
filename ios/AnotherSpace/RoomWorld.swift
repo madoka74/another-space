@@ -15,6 +15,7 @@ struct Decor {
         var base: Float = -2              // 바닥 기준 아래 끝 높이
         let aspect: Float                 // 그림 가로/세로
         let layer: Int                    // 0 먼 곳(지평선 빛으로 물듦), 1 중간, 2 가까움
+        var nightOnly = false             // 밤·새벽에만 (불 켜진 창이 보일 때만 — 낮엔 직접 그린 띠가 실사 풍경을 가렸음, 0.5.91)
     }
     /// 십자로 세운 나무들
     struct Trees {
@@ -47,14 +48,14 @@ struct Decor {
         var d = Decor()
         switch place {
         case "camp":
+            // 0.5.91: 한 빛으로 칠한 능선(mid_ridge)은 뺌 — 실사 언덕(pano_hills)을 가리고 숲 띠 사이로 납작한 실루엣이 보였음
             d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0),
-                       Band(tex: "mid_ridge", radius: 140, height: 32, base: -3, aspect: 4, layer: 1),
                        Band(tex: "photo_pines", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
             d.trees = [Trees(tex: "tree_pine", count: 18, h: 8...15, d: 3...20)]
             d.tents = true
             d.lanterns = true
         case "forest":
-            d.bands = [Band(tex: "mid_ridge", radius: 140, height: 40, base: -3, aspect: 4, layer: 1),
+            d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0),
                        Band(tex: "photo_broad", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
             d.trees = [Trees(tex: "tree_broad", count: 16, h: 10...18, d: 2...16),
                        Trees(tex: "tree_pine", count: 10, h: 12...20, d: 3...18)]
@@ -70,7 +71,7 @@ struct Decor {
             d.sea = true
         case "village":
             d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0),
-                       Band(tex: "mid_village", night: "mid_village_night", radius: 100, height: 36, base: -4, aspect: 8, layer: 1)]
+                       Band(tex: "mid_village", night: "mid_village_night", radius: 100, height: 36, base: -4, aspect: 8, layer: 1, nightOnly: true)]
             d.trees = [Trees(tex: "tree_broad", count: 8, h: 7...12, d: 4...25)]
         case "city":
             d.bands = [Band(tex: "far_city", night: "far_city_night", radius: 260, height: 160, base: -30, aspect: 2, layer: 1)]
@@ -87,7 +88,7 @@ struct Decor {
         case "music":
             break                    // 방음된 닫힌 방: 바깥 풍경 없음
         default:   // home
-            d.bands = [Band(tex: "mid_ridge", radius: 140, height: 32, base: -3, aspect: 4, layer: 1),
+            d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0),
                        Band(tex: "photo_pines", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
             d.trees = [Trees(tex: "tree_pine", count: 12, h: 9...16, d: 2...14)]
         }
@@ -257,7 +258,7 @@ final class RoomWorld {
         var l: [(String, String)] = [(Worlds.skyName(time: r.time, weather: r.weather), "sky"), (st.floor, "tex"), (st.prop, "tex"), (st.ground, "tex")]
         l.append((st.open ? st.barrier : st.wall, "tex"))
 
-        for b in dc.bands { l.append(((night ? b.night : nil) ?? b.tex, "tex")) }
+        for b in dc.bands where !b.nightOnly || night { l.append(((night ? b.night : nil) ?? b.tex, "tex")) }
         for t in dc.trees { l.append((t.tex == "tree_pine" ? "pine_branch" : (t.tex == "tree_twisted" ? "palm_frond" : "leaf_clump"), "tex")) }
         if !dc.trees.isEmpty { l.append(("bark", "tex")) }
         if let rk = dc.rocks { l.append((rk.tex, "tex")) }
@@ -1821,6 +1822,7 @@ final class RoomWorld {
         var g = SeededRNG(seed: UInt64(room.id * 131 + 7))
         for b in dc.bands {
             if fog && b.layer == 0 { continue }                      // 비·눈이면 먼 산은 안 보임
+            if b.nightOnly && !dark { continue }
             var r = b.relative ? R + b.radius : b.radius
             if forestSkyOpen && b.layer == 2 { r = max(r, (b.base + b.height) * 3.4) }      // 가까운 숲 띠도 19도 아래로
             let nightTex = dark ? b.night : nil
