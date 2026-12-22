@@ -63,4 +63,5 @@
 - preview_dusk.jpg: camp · forest · valley · sea · village · city
 - preview_night.jpg: camp · forest · valley · sea · village · city
 - textures.jpg: 실사 무늬 bark, brick, cliff, concrete, dirt, fabric, grass, house_plaster, house_stone, house_stucco, house_wood, moss, mossrock, oak, pebble, planks, planks_dark, rock, sand, walnut
+- cutouts.jpg: tree_pine, tree_broad, tree_twisted, pine_branch, leaf_clump, palm_frond, barrier_camp, barrier_forest, barrier_valley, barrier_sea, barrier_village, barrier_city, photo_pines, photo_broad, far_city, far_city_night, far_islands, mid_cliffs, pano_hills, pano_peaks
 - skies.jpg: sky_afternoon_clear, sky_afternoon_cloudy, sky_afternoon_overcast, sky_afternoon_storm, sky_dawn_clear, sky_dawn_cloudy, sky_dawn_overcast, sky_dawn_storm, sky_dusk_clear, sky_dusk_cloudy, sky_dusk_overcast, sky_dusk_storm, sky_morning_clear, sky_morning_cloudy, sky_morning_overcast, sky_morning_storm, sky_night_clear, sky_night_cloudy, sky_night_overcast, sky_night_storm
