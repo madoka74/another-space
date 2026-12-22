@@ -3,7 +3,7 @@
 ## 성능 예산 (그림 메모리)
 
 그림 719장, 기기에서 펼치면 모두 2510.8MB (art 226.7MB, sky 497.7MB, tex 1786.4MB)
-  기준 2510.8MB 안 (한도 2636.3MB)
+  tex·sky 2284.1MB: 기준 2284.1MB 안 (한도 2398.3MB)
   큰 그림: tex/far_mtn.png 4096×1024, tex/far_mtn_a.png 4096×1024, tex/far_mtn_ln.png 4096×1024, tex/far_mtn_lna.png 4096×1024, tex/far_peaks.png 4096×1024, tex/far_peaks_a.png 4096×1024
 
 ## 하늘의 해 방향 (앱 그늘 방향 135°와 같아야 함)
