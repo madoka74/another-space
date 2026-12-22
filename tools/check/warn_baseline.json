@@ -1,0 +1,15 @@
+{
+ "Blanky.swift: 'generate(from:withName:options:)' was deprecated in visionOS 2.0: replaced by 'init(image:withName:options:)'": 1,
+ "Blanky.swift: capture of 'rig' with non-Sendable type '() -> Void' in a '@Sendable' closure": 1,
+ "Blanky.swift: sending 'rig' risks causing data races; this is an error in the Swift 6 language mode": 1,
+ "CloudBackup.swift: static property 'watching' is not concurrency-safe because it is nonisolated global shared mutable state; this is an error in the Swift 6 language mode": 1,
+ "Common.swift: 'generate(from:withName:options:)' was deprecated in visionOS 2.0: replaced by 'init(image:withName:options:)'": 4,
+ "Creek.swift: main actor-isolated default value in a nonisolated context; this is an error in the Swift 6 language mode": 2,
+ "Gulls.swift: main actor-isolated default value in a nonisolated context; this is an error in the Swift 6 language mode": 7,
+ "Jellyfish.swift: main actor-isolated default value in a nonisolated context; this is an error in the Swift 6 language mode": 2,
+ "MusicRoom.swift: 'generate(from:withName:options:)' was deprecated in visionOS 2.0: replaced by 'init(image:withName:options:)'": 1,
+ "MusicRoom.swift: sending value of non-Sendable type 'ApplicationMusicPlayer' risks causing data races; this is an error in the Swift 6 language mode": 4,
+ "Scenery.swift: main actor-isolated default value in a nonisolated context; this is an error in the Swift 6 language mode": 3,
+ "WorldGeo.swift: static property 'inkEye' is not concurrency-safe because it is nonisolated global shared mutable state; this is an error in the Swift 6 language mode": 1,
+ "WorldGeo.swift: static property 'inkMin' is not concurrency-safe because it is nonisolated global shared mutable state; this is an error in the Swift 6 language mode": 1
+}
