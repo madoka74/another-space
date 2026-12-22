@@ -100,7 +100,7 @@ enum Worlds {
         let w: SIMD3<Float> = [1, 1, 1]
         switch place {
         case "camp":
-            return WorldStyle(floor: "grass", floorTile: 1.8, wall: "", wallTile: 1, prop: "bark", propTile: 0.8, propTint: w,
+            return WorldStyle(floor: "grass", floorTile: 2.0, wall: "", wallTile: 1, prop: "bark", propTile: 0.8, propTint: w,
                               open: true, barrier: "barrier_camp", barrierH: 1.3, ground: "grass", groundTile: 2.2,
                               groundFar: [0.20, 0.30, 0.14], skylight: false)
         case "forest":
@@ -108,7 +108,7 @@ enum Worlds {
                               open: true, barrier: "barrier_forest", barrierH: 1.7, ground: "moss", groundTile: 2.0,
                               groundFar: [0.13, 0.20, 0.10], skylight: false)
         case "valley":
-            return WorldStyle(floor: "pebble", floorTile: 1.7, wall: "", wallTile: 1, prop: "rock", propTile: 0.9, propTint: w,
+            return WorldStyle(floor: "pebble", floorTile: 1.7, wall: "", wallTile: 1, prop: "rock", propTile: 2.0, propTint: w,
                               open: true, barrier: "barrier_valley", barrierH: 1.4, ground: "pebble", groundTile: 1.8,
                               groundFar: [0.40, 0.37, 0.32], skylight: false)
         case "sea":

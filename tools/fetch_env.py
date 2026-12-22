@@ -36,15 +36,15 @@ PANOS = {
 
 # 무늬 이름 → Poly Haven 무늬 (diffuse 2K)
 TEXTURES = {
-    'grass': 'aerial_grass_rock',
+    'grass': 'leafy_grass',         # 0.5.90: 2×2m 풀밭 (예전 aerial_grass_rock 은 15×15m 하늘 사진이라 1.8~2.2m 에 깔면 풀·돌이 7배 작게 보였음)
     'moss': 'forest_floor',
     'pebble': 'ganges_river_pebbles',
-    'sand': 'coast_sand_01',
+    'sand': 'sand_03',              # 0.5.90: 2×2m 바람 물결 모래 (예전 coast_sand_01 은 15×15m — 7배 작게 보였음)
     'dirt': 'dirt_floor',
     'planks': 'plank_flooring',
     'planks_dark': 'dark_wooden_planks',
     'brick': 'red_brick',
-    'rock': 'aerial_rocks_02',
+    'rock': 'rock_face_03',         # 0.5.90: 2.7m 바위 겉면 (예전 aerial_rocks_02 는 50×50m 하늘 사진 — 바위 겉에 작은 돌밭이 보였음)
     'mossrock': 'mossy_rock',
     'bark': 'bark_brown_02',
     'cliff': 'cliff_side',          # 계곡 폭포 뒤 절벽·절벽 띠 (세로 암벽 사진)
