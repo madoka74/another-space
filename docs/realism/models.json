@@ -1,0 +1,294 @@
+{
+ "trees": [
+  {
+   "id": "tree_small_02",
+   "maps": [
+    "textures/tree_small_02_arm_1k.jpg",
+    "textures/tree_small_02_branch_arm_1k.jpg",
+    "textures/tree_small_02_branch_diff_1k.jpg",
+    "textures/tree_small_02_branch_nor_gl_1k.jpg",
+    "textures/tree_small_02_diff_1k.jpg",
+    "textures/tree_small_02_leaves_arm_1k.jpg",
+    "textures/tree_small_02_leaves_diff_1k.jpg",
+    "textures/tree_small_02_leaves_nor_gl_1k.jpg",
+    "textures/tree_small_02_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "jacaranda_tree",
+   "maps": [
+    "textures/jacaranda_tree_branches_arm_1k.jpg",
+    "textures/jacaranda_tree_branches_diff_1k.jpg",
+    "textures/jacaranda_tree_branches_nor_gl_1k.jpg",
+    "textures/jacaranda_tree_leaves_arm_1k.jpg",
+    "textures/jacaranda_tree_leaves_diff_1k.jpg",
+    "textures/jacaranda_tree_leaves_nor_gl_1k.jpg",
+    "textures/jacaranda_tree_trunk_arm_1k.jpg",
+    "textures/jacaranda_tree_trunk_diff_1k.jpg",
+    "textures/jacaranda_tree_trunk_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "island_tree_02",
+   "maps": [
+    "textures/island_tree_02_arm_1k.jpg",
+    "textures/island_tree_02_branches_arm_1k.jpg",
+    "textures/island_tree_02_branches_diff_1k.jpg",
+    "textures/island_tree_02_branches_nor_gl_1k.jpg",
+    "textures/island_tree_02_diff_1k.jpg",
+    "textures/island_tree_02_leaves_arm_1k.jpg",
+    "textures/island_tree_02_leaves_diff_1k.jpg",
+    "textures/island_tree_02_leaves_nor_gl_1k.jpg",
+    "textures/island_tree_02_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "fir_tree_01",
+   "maps": [
+    "textures/fir_tree_01_bark_arm_1k.jpg",
+    "textures/fir_tree_01_bark_diff_1k.jpg",
+    "textures/fir_tree_01_bark_nor_gl_1k.jpg",
+    "textures/fir_tree_01_trunk_a_arm_1k.jpg",
+    "textures/fir_tree_01_trunk_a_diff_1k.jpg",
+    "textures/fir_tree_01_trunk_a_nor_gl_1k.jpg",
+    "textures/fir_tree_01_trunk_b_arm_1k.jpg",
+    "textures/fir_tree_01_trunk_b_diff_1k.jpg",
+    "textures/fir_tree_01_trunk_b_nor_gl_1k.jpg",
+    "textures/fir_tree_01_twig_arm_1k.jpg",
+    "textures/fir_tree_01_twig_diff_1k.jpg",
+    "textures/fir_tree_01_twig_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "island_tree_01",
+   "maps": [
+    "textures/island_tree_01_arm_1k.jpg",
+    "textures/island_tree_01_branches_arm_1k.jpg",
+    "textures/island_tree_01_branches_diff_1k.jpg",
+    "textures/island_tree_01_branches_nor_gl_1k.jpg",
+    "textures/island_tree_01_diff_1k.jpg",
+    "textures/island_tree_01_leaves_arm_1k.jpg",
+    "textures/island_tree_01_leaves_diff_1k.jpg",
+    "textures/island_tree_01_leaves_nor_gl_1k.jpg",
+    "textures/island_tree_01_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "fir_sapling_medium",
+   "maps": [
+    "textures/fir_sapling_medium_branches_arm_1k.jpg",
+    "textures/fir_sapling_medium_branches_diff_1k.jpg",
+    "textures/fir_sapling_medium_branches_nor_gl_1k.jpg",
+    "textures/fir_sapling_medium_twigs_arm_1k.jpg",
+    "textures/fir_sapling_medium_twigs_diff_1k.jpg",
+    "textures/fir_sapling_medium_twigs_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "pine_tree_01",
+   "maps": [
+    "textures/pine_tree_01_bark_arm_1k.jpg",
+    "textures/pine_tree_01_bark_diff_1k.jpg",
+    "textures/pine_tree_01_bark_nor_gl_1k.jpg",
+    "textures/pine_tree_01_trunk_a_arm_1k.jpg",
+    "textures/pine_tree_01_trunk_a_diff_1k.jpg",
+    "textures/pine_tree_01_trunk_a_nor_gl_1k.jpg",
+    "textures/pine_tree_01_trunk_b_arm_1k.jpg",
+    "textures/pine_tree_01_trunk_b_diff_1k.jpg",
+    "textures/pine_tree_01_trunk_b_nor_gl_1k.jpg",
+    "textures/pine_tree_01_twig_arm_1k.jpg",
+    "textures/pine_tree_01_twig_diff_1k.jpg",
+    "textures/pine_tree_01_twig_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "dead_tree_trunk_02",
+   "maps": [
+    "textures/dead_tree_trunk_02_arm_1k.jpg",
+    "textures/dead_tree_trunk_02_diff_1k.jpg",
+    "textures/dead_tree_trunk_02_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "searsia_lucida",
+   "maps": [
+    "textures/searsia_lucida_arm_1k.jpg",
+    "textures/searsia_lucida_diff_1k.jpg",
+    "textures/searsia_lucida_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "island_tree_03",
+   "maps": [
+    "textures/island_tree_03_arm_1k.jpg",
+    "textures/island_tree_03_branches_arm_1k.jpg",
+    "textures/island_tree_03_branches_diff_1k.jpg",
+    "textures/island_tree_03_branches_nor_gl_1k.jpg",
+    "textures/island_tree_03_diff_1k.jpg",
+    "textures/island_tree_03_leaves_arm_1k.jpg",
+    "textures/island_tree_03_leaves_diff_1k.jpg",
+    "textures/island_tree_03_leaves_nor_gl_1k.jpg",
+    "textures/island_tree_03_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "pine_sapling_medium",
+   "maps": [
+    "textures/pine_sapling_medium_bark_arm_1k.jpg",
+    "textures/pine_sapling_medium_bark_diff_1k.jpg",
+    "textures/pine_sapling_medium_bark_nor_gl_1k.jpg",
+    "textures/pine_sapling_medium_twig_arm_1k.jpg",
+    "textures/pine_sapling_medium_twig_diff_1k.jpg",
+    "textures/pine_sapling_medium_twig_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "tree_stump_01",
+   "maps": [
+    "textures/tree_stump_01_arm_1k.jpg",
+    "textures/tree_stump_01_diff_1k.jpg",
+    "textures/tree_stump_01_nor_gl_1k.jpg"
+   ]
+  }
+ ],
+ "plants": [
+  {
+   "id": "tree_small_02",
+   "maps": [
+    "textures/tree_small_02_arm_1k.jpg",
+    "textures/tree_small_02_branch_arm_1k.jpg",
+    "textures/tree_small_02_branch_diff_1k.jpg",
+    "textures/tree_small_02_branch_nor_gl_1k.jpg",
+    "textures/tree_small_02_diff_1k.jpg",
+    "textures/tree_small_02_leaves_arm_1k.jpg",
+    "textures/tree_small_02_leaves_diff_1k.jpg",
+    "textures/tree_small_02_leaves_nor_gl_1k.jpg",
+    "textures/tree_small_02_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "jacaranda_tree",
+   "maps": [
+    "textures/jacaranda_tree_branches_arm_1k.jpg",
+    "textures/jacaranda_tree_branches_diff_1k.jpg",
+    "textures/jacaranda_tree_branches_nor_gl_1k.jpg",
+    "textures/jacaranda_tree_leaves_arm_1k.jpg",
+    "textures/jacaranda_tree_leaves_diff_1k.jpg",
+    "textures/jacaranda_tree_leaves_nor_gl_1k.jpg",
+    "textures/jacaranda_tree_trunk_arm_1k.jpg",
+    "textures/jacaranda_tree_trunk_diff_1k.jpg",
+    "textures/jacaranda_tree_trunk_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "potted_plant_02",
+   "maps": [
+    "textures/potted_plant_02_leaves_diff_1k.jpg",
+    "textures/potted_plant_02_leaves_nor_gl_1k.jpg",
+    "textures/potted_plant_02_leaves_rough_1k.jpg",
+    "textures/potted_plant_02_pot_diff_1k.jpg",
+    "textures/potted_plant_02_pot_nor_gl_1k.jpg",
+    "textures/potted_plant_02_pot_rough_1k.jpg"
+   ]
+  },
+  {
+   "id": "island_tree_02",
+   "maps": [
+    "textures/island_tree_02_arm_1k.jpg",
+    "textures/island_tree_02_branches_arm_1k.jpg",
+    "textures/island_tree_02_branches_diff_1k.jpg",
+    "textures/island_tree_02_branches_nor_gl_1k.jpg",
+    "textures/island_tree_02_diff_1k.jpg",
+    "textures/island_tree_02_leaves_arm_1k.jpg",
+    "textures/island_tree_02_leaves_diff_1k.jpg",
+    "textures/island_tree_02_leaves_nor_gl_1k.jpg",
+    "textures/island_tree_02_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "potted_plant_04",
+   "maps": [
+    "textures/potted_plant_04_arm_1k.jpg",
+    "textures/potted_plant_04_diff_1k.jpg",
+    "textures/potted_plant_04_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "fern_02",
+   "maps": [
+    "textures/fern_02_arm_1k.jpg",
+    "textures/fern_02_diff_1k.jpg",
+    "textures/fern_02_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "celandine_01",
+   "maps": [
+    "textures/celandine_01_arm_1k.jpg",
+    "textures/celandine_01_diff_1k.jpg",
+    "textures/celandine_01_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "fir_tree_01",
+   "maps": [
+    "textures/fir_tree_01_bark_arm_1k.jpg",
+    "textures/fir_tree_01_bark_diff_1k.jpg",
+    "textures/fir_tree_01_bark_nor_gl_1k.jpg",
+    "textures/fir_tree_01_trunk_a_arm_1k.jpg",
+    "textures/fir_tree_01_trunk_a_diff_1k.jpg",
+    "textures/fir_tree_01_trunk_a_nor_gl_1k.jpg",
+    "textures/fir_tree_01_trunk_b_arm_1k.jpg",
+    "textures/fir_tree_01_trunk_b_diff_1k.jpg",
+    "textures/fir_tree_01_trunk_b_nor_gl_1k.jpg",
+    "textures/fir_tree_01_twig_arm_1k.jpg",
+    "textures/fir_tree_01_twig_diff_1k.jpg",
+    "textures/fir_tree_01_twig_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "island_tree_01",
+   "maps": [
+    "textures/island_tree_01_arm_1k.jpg",
+    "textures/island_tree_01_branches_arm_1k.jpg",
+    "textures/island_tree_01_branches_diff_1k.jpg",
+    "textures/island_tree_01_branches_nor_gl_1k.jpg",
+    "textures/island_tree_01_diff_1k.jpg",
+    "textures/island_tree_01_leaves_arm_1k.jpg",
+    "textures/island_tree_01_leaves_diff_1k.jpg",
+    "textures/island_tree_01_leaves_nor_gl_1k.jpg",
+    "textures/island_tree_01_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "potted_plant_01",
+   "maps": [
+    "textures/potted_plant_01_leaves_diff_1k.jpg",
+    "textures/potted_plant_01_leaves_nor_gl_1k.jpg",
+    "textures/potted_plant_01_leaves_rough_1k.jpg",
+    "textures/potted_plant_01_pot_diff_1k.jpg",
+    "textures/potted_plant_01_pot_nor_gl_1k.jpg",
+    "textures/potted_plant_01_pot_rough_1k.jpg"
+   ]
+  },
+  {
+   "id": "dandelion_01",
+   "maps": [
+    "textures/dandelion_01_arm_1k.jpg",
+    "textures/dandelion_01_diff_1k.jpg",
+    "textures/dandelion_01_nor_gl_1k.jpg"
+   ]
+  },
+  {
+   "id": "fir_sapling_medium",
+   "maps": [
+    "textures/fir_sapling_medium_branches_arm_1k.jpg",
+    "textures/fir_sapling_medium_branches_diff_1k.jpg",
+    "textures/fir_sapling_medium_branches_nor_gl_1k.jpg",
+    "textures/fir_sapling_medium_twigs_arm_1k.jpg",
+    "textures/fir_sapling_medium_twigs_diff_1k.jpg",
+    "textures/fir_sapling_medium_twigs_nor_gl_1k.jpg"
+   ]
+  }
+ ]
+}
