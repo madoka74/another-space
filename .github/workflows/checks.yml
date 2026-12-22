@@ -3,10 +3,12 @@
 #  - spec     : 앱 로직을 앱 파일 그대로 컴파일해 무작위 집·편집·그물로 검사                  ios/Spec
 #  - warnings : 앱 전체를 비전프로 시뮬레이터용으로 컴파일해 모든 경고(동시성 포함)를 모아 기준과 비교   tools/check/warnings.py
 #  - assets   : (손으로 돌릴 때만) 그림·소리 재료를 만들어 코드가 부르는 이름이 다 있는지        tools/check/res_check.py
-# ios.yml(TestFlight)은 static·spec·warnings 가 통과해야 빌드함. 매일 새벽엔 새 무작위 seed 로 더 많이 돌려 새 경우를 찾음
+# ios.yml(TestFlight)은 static·spec 이 통과해야 빌드함 (경고 검사는 매일 새벽·손으로 돌림). 매일 새벽엔 새 무작위 seed 로 더 많이 돌려 새 경우를 찾음
 name: 자동 검사
 on:
   workflow_call:
+    inputs:
+      warnings: { description: '컴파일 경고 검사도', type: boolean, default: false }
   workflow_dispatch:
     inputs:
       seed: { description: '무작위 seed (비우면 기본 묶음)', required: false, default: '' }
@@ -54,7 +56,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # 경고 검사는 늘어난 경고를 알려 주지만 TestFlight 를 막지는 않음 (시뮬레이터 도구 내려받기 같은 바깥 사정으로 빌드가 멈추지 않게)
+  # ios.yml 에서 부를 땐 돌지 않음 (0.5.88 첫 빌드 때 macos-26 자리가 없어 15분 기다리다 취소되며 빌드가 막혔음) — 매일 새벽·손으로 돌림
   warnings:
+    if: ${{ github.event_name != 'push' || inputs.warnings }}
     runs-on: macos-26
     timeout-minutes: 50
     continue-on-error: true

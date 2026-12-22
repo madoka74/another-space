@@ -13,6 +13,7 @@ jobs:
   # 0.5.88 자동 검사 (.github/workflows/checks.yml): 정적 검사·앱 로직 검사가 통과해야 아래 빌드를 함
   checks:
     uses: ./.github/workflows/checks.yml
+    with: { warnings: false }
   vision:
     needs: checks
     runs-on: macos-26
