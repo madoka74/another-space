@@ -156,7 +156,7 @@ enum Worlds {
 
     /// 하늘 그림에서 잰 빛 (tools/make_assets.py 가 sky/light.json 에 적음): amb = 하늘 전체의 평균 빛깔(땅·물건이 받는 빛),
     /// hor = 지평선 둘레(고도 0~6°)의 평균 빛깔. 둘 다 0~1 (sRGB). 그림이 없으면(검사·예전 빌드) nil → 손으로 정한 값
-    static let skyLight: [String: [String: [Float]]] = {
+    static let skyLightTable: [String: [String: [Float]]] = {
         guard let u = Bundle.main.url(forResource: "light", withExtension: "json", subdirectory: "sky"),
               let d = try? Data(contentsOf: u),
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: [String: [Double]]] else { return [:] }
@@ -164,7 +164,7 @@ enum Worlds {
     }()
 
     static func skyLight(_ time: String, weather: String, _ key: String) -> SIMD3<Float>? {
-        guard let v = skyLight[skyName(time: time, weather: weather)]?[key], v.count == 3 else { return nil }
+        guard let v = skyLightTable[skyName(time: time, weather: weather)]?[key], v.count == 3 else { return nil }
         return SIMD3<Float>(v[0], v[1], v[2])
     }
 
