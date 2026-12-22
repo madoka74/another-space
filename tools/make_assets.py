@@ -955,55 +955,116 @@ def band_village(name, seed, night=False):
 
 
 def band_city(name, seed, night=False, H=1024):
+    """먼 도시 띠 (앱: 반지름 260m·높이 160m, 한 바퀴에 약 5번 되풀이 → 1칸 ≈ 16cm).
+    0.5.92: 예전엔 폭 5~18m 짜리 납작한 회색 판에 같은 창 격자뿐이라 상자처럼 보였음(docs/realism 미리보기). 이제
+    - 건물 폭 20~60m, 높이 25~140m, 위가 층층이 좁아지는 것(셋백)·옥상 난간·기계실
+    - 세 겹(먼 것일수록 지평선 빛으로 물들고 대비가 약함 — 공기 원근)
+    - 건물마다 겉: 유리 커튼월(위로 갈수록 하늘이 비쳐 밝음, 가는 세로 멀리언) / 콘크리트·돌(창 줄) / 벽돌빛
+    - 해 쪽 면과 그늘 면: 건물 오른쪽 1/4 은 옆면(어둡게)으로 그려 입체로 보임
+    그림 크기는 그대로 (2048×1024)"""
     W = 2048
     r = rng(seed)
     rgb = np.zeros((H, W, 3)); a = np.zeros((H, W))
-    yy, xx = np.mgrid[0:H, 0:W]
-    for layer in range(2):      # 0 뒤(옅게), 1 앞
-        x = 0
+    hz = np.array([196, 206, 220.0])                      # 지평선 빛 (앱이 띠에 하늘빛을 곱함)
+    for layer in range(3):                                # 0 가장 뒤 · 2 앞
+        fade = [0.55, 0.3, 0.08][layer]
+        x = int(r.uniform(0, 60))
         while x < W:
-            w = int(r.uniform(30, 110)); h = int(r.uniform(0.15, 0.85 if layer == 0 else 0.6) * H)
-            xs = np.arange(x, x + w) % W
-            y0 = H - h
-            base = np.array([118, 128, 146.0]) if layer == 0 else np.array([86, 92, 106.0])
-            base = base * r.uniform(0.8, 1.15)
-            if night:
-                base = base * 0.3
-            rgb[y0:, xs] = base
-            a[y0:, xs] = 1
-            # 창: 격자
-            cw, chh = int(r.uniform(6, 10)), int(r.uniform(9, 14))
-            sub_y = np.arange(y0, H)[:, None]; sub_x = np.arange(x, x + w)[None, :]
-            win = ((sub_x - x) % cw > 2) & ((sub_y - y0) % chh > 3) & ((sub_x - x) > 2) & ((x + w - sub_x) > 2)
-            if night:
-                on = rng(seed * 7 + x).random(((H - y0) // chh + 1, w // cw + 1))
-                lit = on[(sub_y - y0) // chh, (sub_x - x) // cw] > 0.55
-                wc = np.where((win & lit)[..., None], np.array([255, 208, 140.0]) * (0.75 + 0.25 * layer), base * 0.6)
-            else:
-                wc = np.where(win[..., None], base * 0.75 + np.array([40, 50, 70.0]), base)
-            rgb[y0:, xs] = np.where(win[..., None], wc, rgb[y0:, xs])
-            # 옥상 안테나
-            if r.random() < 0.25 and y0 > 30:
-                ax = (x + w // 2) % W
-                rgb[y0 - 26:y0, ax] = base; a[y0 - 26:y0, ax] = 1
-            x += w + int(r.uniform(-10, 14))
-    if not night:
-        rgb = rgb * (0.9 + 0.1 * noise(1.0, W, seed + 3, h=H))[..., None]
+            w = int(r.uniform(120, 380) * (0.75 if layer == 0 else 1))
+            hmax = [0.88, 0.7, 0.42][layer]
+            h = int(r.uniform(0.16, hmax) * H)
+            kind = r.choice(['glass', 'concrete', 'brick'], p=[0.45, 0.4, 0.15])
+            base = {'glass': np.array([92, 112, 130.0]), 'concrete': np.array([150, 146, 138.0]), 'brick': np.array([132, 96, 80.0])}[kind]
+            base = base * r.uniform(0.82, 1.12)
+            tiers = [(0, w, H - h)]
+            if h > H * 0.4 and r.random() < 0.55:          # 층층이 좁아지는 꼭대기
+                w2 = int(w * r.uniform(0.55, 0.8)); off = int((w - w2) * r.uniform(0.2, 0.8)); h2 = int(h * r.uniform(0.12, 0.3))
+                tiers.append((off, off + w2, H - h - h2))
+            for (t0, t1, ytop) in tiers:
+                for xi in range(t0, t1):
+                    xx = (x + xi) % W
+                    is_side = xi >= t1 - int((t1 - t0) * 0.24)
+                    ys = np.arange(ytop, H)
+                    v = (ys - ytop) / max(1, H - ytop)                 # 0 위 ~ 1 아래
+                    col = np.repeat(base[None, :], len(ys), axis=0)
+                    if kind == 'glass':
+                        col = col + (np.array([150, 170, 190.0]) - base)[None, :] * (0.55 * (1 - v))[:, None]   # 위쪽에 하늘이 비침
+                        if (xi - t0) % 14 < 1:
+                            col = col * 0.7                                                   # 세로 멀리언
+                        floor_line = ((ys - ytop) % 22) < 2
+                        col[floor_line] *= 0.82
+                    else:
+                        row = ((ys - ytop) % 20)
+                        win_col = ((xi - t0) % 16) < 9
+                        win = (row >= 6) & (row < 15) & win_col & ((xi - t0) > 5) & ((t1 - xi) > 5) & ((ys - ytop) > 10)
+                        col[win] = col[win] * 0.45 + np.array([60, 72, 90.0]) * 0.55
+                    if is_side:
+                        col = col * 0.66                                                      # 그늘진 옆면
+                    if night:
+                        col = col * 0.16
+                        if True:
+                            on = rng(seed * 31 + x * 7 + xi // 16).random(len(ys) // 20 + 2)
+                            row = (ys - ytop) // 20
+                            lit = (on[row] > 0.62) & (((ys - ytop) % 20) >= 6) & (((ys - ytop) % 20) < 15) & (((xi - t0) % 16) < 9)
+                            col[lit] = np.array([255, 206, 138.0]) * (0.6 + 0.4 * layer / 2)
+                    else:
+                        col = col * (1 - fade) + hz[None, :] * fade                           # 먼 겹일수록 지평선 빛
+                    rgb[ytop:, xx] = col
+                    a[ytop:, xx] = 1
+                # 옥상 난간·기계실
+                py = ytop
+                rgb[max(0, py - 3):py, [(x + xi) % W for xi in range(t0, t1)]] = (base * 0.8 if not night else base * 0.12)
+                a[max(0, py - 3):py, [(x + xi) % W for xi in range(t0, t1)]] = 1
+            if r.random() < 0.5:
+                mw = int(w * r.uniform(0.15, 0.3)); mx0 = x + int(r.uniform(0.1, 0.6) * w); mh = int(r.uniform(8, 20))
+                top_y = tiers[-1][2]
+                cols = [(mx0 + i) % W for i in range(mw)]
+                rgb[top_y - mh:top_y, cols] = (base * 0.7 * (1 - fade) + hz * fade) if not night else base * 0.1
+                a[top_y - mh:top_y, cols] = 1
+            if r.random() < 0.2:
+                ax = (x + w // 2) % W; top_y = tiers[-1][2]
+                rgb[top_y - 40:top_y, ax] = base * 0.6 if not night else np.array([200, 40, 40.0])
+                a[top_y - 40:top_y, ax] = 1
+            x += w + int(r.uniform(-60, 30))
     save_png(name, rgb, a)
 
 
 def band_islands(name, seed):
+    """바다 먼 섬 띠 (앱: 반지름 280m·높이 16m, 한 바퀴 약 14번 되풀이).
+    0.5.92: 예전엔 한 빛 매끈한 언덕 판이라 종이 오린 것처럼 보였음. 이제 섬마다 숲 꼭대기의 울퉁불퉁한 윤곽(잔 나무 덩어리),
+    위는 어두운 숲 초록·아래는 바위 절벽 회갈색·물가에 밝은 띠(파도 자국), 해 쪽(오른쪽)이 조금 밝음, 먼 섬은 옅게(공기 원근).
+    그림 크기는 그대로 (2048×256)"""
     W, H = 2048, 256
     r = rng(seed)
-    top = np.ones(W)
-    for _ in range(5):
-        cx = r.random() * W; w = r.uniform(60, 220); h = r.uniform(0.2, 0.7)
-        xs = np.arange(int(cx - w), int(cx + w))
-        v = 1 - h * np.sqrt(np.clip(1 - ((xs - cx) / w) ** 2, 0, 1)) * (0.8 + 0.2 * noise1(len(xs), 2, int(cx)))
-        top[xs % W] = np.minimum(top[xs % W], v)
+    hz = np.array([188, 200, 212.0])
+    rgb = np.zeros((H, W, 3)); a = np.zeros((H, W))
     yy = np.mgrid[0:H, 0:W][0] / H
-    a = (yy >= top[None, :]).astype(float) * (yy < 0.995)
-    rgb = np.ones((H, W, 3)) * np.array([150, 166, 180.0]) * (0.9 + 0.15 * noise(1.5, W, seed, h=H))[..., None]
+    fine = noise1(W, 1.2, seed + 9)                       # 나무 덩어리 (잔 울퉁불퉁)
+    tex = noise(1.3, W, seed + 11, h=H)                    # 겉 얼룩 (세로 줄이 생기지 않게 한 장의 2차원 잡음)
+    isl = []
+    for k in range(6):
+        isl.append((r.random() * W, r.uniform(70, 260), r.uniform(0.22, 0.72),
+                    r.uniform(0, 0.55) if k > 1 else r.uniform(0, 0.2), r.uniform(1.1, 1.7), k))
+    for cx, w, h, far, sh, k in sorted(isl, key=lambda q: -q[3]):          # 먼 섬부터 (가까운 섬이 앞을 가림)
+        xs = np.arange(int(cx - w), int(cx + w))
+        t = (xs - cx) / w
+        prof = np.clip(1 - t ** 2, 0, 1) ** (sh * 0.6) * (0.82 + 0.18 * noise1(len(xs), 2, int(cx) + k))
+        prof = prof * (0.93 + 0.07 * fine[xs % W]) * h
+        top = 1 - prof
+        forest = np.array([46, 66, 52.0]); rock = np.array([108, 100, 90.0]); shore = np.array([170, 168, 158.0])
+        for i, xi in enumerate(xs % W):
+            if prof[i] <= 0.01:
+                continue
+            col_y = np.arange(int(top[i] * H), int(H * 0.995))
+            v = (col_y / H - top[i]) / max(1e-3, prof[i])          # 0 꼭대기 ~ 1 물가
+            m = np.clip((v - 0.55) / 0.3, 0, 1)[:, None]
+            c = forest[None, :] * (1 - m) + rock[None, :] * m
+            c = np.where((v > 0.93)[:, None], shore[None, :], c)
+            c = c * (0.85 + 0.3 * max(0, t[i]) ** 0.5)                      # 해 쪽(오른쪽) 비탈이 밝음
+            c = c * (0.88 + 0.24 * tex[col_y, xi])[:, None]
+            c = c * (1 - far) + hz[None, :] * far
+            rgb[col_y, xi] = c
+            a[col_y, xi] = 1
     save_png(name, rgb, a)
 
 

@@ -468,6 +468,31 @@ def main():
                     rep += [f'- {cs}: 실사 무늬 ' + ', '.join(sorted(fetch_env.TEXTURES.keys()))]
             except Exception as e:
                 rep += [f'- 무늬 모음 실패: {e}']
+            # 오려 낸 그림(나무·울타리·띠): 오후 하늘빛 위에 얹어 모양을 봄
+            try:
+                names = ['tree_pine', 'tree_broad', 'tree_twisted', 'pine_branch', 'leaf_clump', 'palm_frond',
+                         'barrier_camp', 'barrier_forest', 'barrier_valley', 'barrier_sea', 'barrier_village', 'barrier_city',
+                         'photo_pines', 'photo_broad', 'far_city', 'far_city_night', 'far_islands', 'mid_cliffs', 'pano_hills', 'pano_peaks']
+                cells = []
+                for n in names:
+                    pth = os.path.join(RES, 'tex', n + '.png'); pa = os.path.join(RES, 'tex', n + '_a.png')
+                    if not (os.path.exists(pth) and os.path.exists(pa)):
+                        continue
+                    im = Image.open(pth).convert('RGB'); al = Image.open(pa).convert('L').resize(im.size)
+                    bg = Image.new('RGB', im.size, (24, 30, 52) if 'night' in n else (150, 182, 222))
+                    bg.paste(im, (0, 0), al)
+                    bg.thumbnail((600, 300), Image.LANCZOS)
+                    cells.append(bg)
+                if cells:
+                    cols = 3
+                    cw = max(c.width for c in cells); ch = max(c.height for c in cells)
+                    sheet = Image.new('RGB', (cols * (cw + 6), ((len(cells) + cols - 1) // cols) * (ch + 6)), (255, 255, 255))
+                    for i, c in enumerate(cells):
+                        sheet.paste(c, ((i % cols) * (cw + 6), (i // cols) * (ch + 6)))
+                    sheet.save(os.path.join(out, 'cutouts.jpg'), quality=80, optimize=True)
+                    rep += ['- cutouts.jpg: ' + ', '.join(n for n in names if os.path.exists(os.path.join(RES, 'tex', n + '.png')))]
+            except Exception as e:
+                rep += [f'- 오려 낸 그림 모음 실패: {e}']
             skies = sorted(f[:-4] for f in os.listdir(os.path.join(RES, 'sky')) if f.startswith('sky_') and f.endswith('.jpg'))
             cs = contact_sheet(out, skies, 'skies.jpg', cell=120, cols=4, folder='sky')
             if cs:
