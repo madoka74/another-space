@@ -27,7 +27,7 @@ jobs:
         run: python3 tools/check/scan.py 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; test ${PIPESTATUS[0]} -eq 0
 
   spec:
-    runs-on: macos-26
+    runs-on: macos-15            # 비전프로 SDK 가 필요 없어 자리가 넉넉한 맥 (macos-26 은 자리가 없어 15분 기다리다 취소된 적 있음)
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -65,8 +65,9 @@ jobs:
       - name: 비전프로(visionOS) 빌드 도구 확인
         run: |
           if xcodebuild -showsdks | grep -q xrsimulator; then echo "visionOS 시뮬레이터 SDK 있음"; else xcodebuild -downloadPlatform visionOS; fi
-      - name: XcodeGen으로 프로젝트 만들기
+      - name: XcodeGen으로 프로젝트 만들기 (빌드 때 만드는 재료 폴더는 빈 폴더로 — 컴파일만 하므로)
         run: |
+          mkdir -p ios/AnotherSpace/Resources/art ios/AnotherSpace/Resources/sfx ios/AnotherSpace/Sounds
           brew install xcodegen
           cd ios && xcodegen generate
       - name: 앱 전체 컴파일 (시뮬레이터, 서명 없이, 동시성 검사 완전)
