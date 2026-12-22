@@ -569,6 +569,65 @@ def photo_band(name):
         save_png(name, rgb, a)
 
 
+# 숲 가장자리 실사 띠: 사진의 고도 TL_LO~TL_HI 를, 방 가운데에서 TL_R m 떨어진 원기둥에 붙였을 때 각도가 사진과 같게
+# (원기둥 높이 = 눈높이 + 거리 × tan(고도) 로 줄을 다시 나눔). 앱 RoomWorld Decor 의 photo_* 띠(base·height)와 같은 값
+TL_LO, TL_HI, TL_R, TL_EYE = -6.0, 42.0, 18.0, 1.6
+
+
+def treeline_band_geom():
+    base = TL_EYE + TL_R * math.tan(math.radians(TL_LO))
+    top = TL_EYE + TL_R * math.tan(math.radians(TL_HI))
+    return base, top - base
+
+
+def photo_treeline(name, fallback):
+    """360° 실사 사진 → 방 둘레 숲 가장자리 띠 (가로 한 바퀴, 하늘은 지움). 하늘: 밝고 푸르거나 흰 곳(잎의 초록은 남김).
+    사진의 해를 앱 해 방향(135°)으로 돌림 (하늘·먼 풍경과 같은 규칙). 받지 못했으면 직접 그린 나무 띠(fallback)를 같은 이름으로"""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import fetch_env
+    pid = fetch_env.TREELINES.get(name)
+    path = fetch_env.sky_path(pid) if pid else None
+    if not path or not os.path.exists(path):
+        for suf in ('', '_a'):
+            src = os.path.join(OUT, 'tex', fallback + suf + '.png')
+            if os.path.exists(src):
+                Image.open(src).save(os.path.join(OUT, 'tex', name + suf + '.png'))
+        print('  숲 띠(직접 그림):', name, flush=True)
+        return
+    im = Image.open(path).convert('RGB')
+    W0, H0 = im.size
+    a0 = np.asarray(im)
+    # 해 방향 맞추기 (위쪽 반 하늘에서 잼)
+    sm = np.asarray(im.resize((2048, H0 * 2048 // W0), Image.BILINEAR)).astype(np.float32)
+    sh = _sun_shift(sm[: sm.shape[0] // 2], pid)
+    if sh:
+        a0 = np.roll(a0, int(round(sh / 2048 * W0)), axis=1)
+    W = 4096
+    base, height = treeline_band_geom()
+    H = int(min(MAX_PX // W, round(W * height / (2 * math.pi * TL_R))))
+    # 띠의 줄 j (아래 = base) → 높이 → 고도 → 사진의 줄
+    y = base + (H - 1 - np.arange(H) + 0.5) / H * height
+    el = np.degrees(np.arctan2(y - TL_EYE, TL_R))
+    rows = np.clip(((90 - el) / 180 * H0).astype(int), 0, H0 - 1)
+    src = Image.fromarray(a0).resize((W, H0), Image.LANCZOS) if W0 != W else Image.fromarray(a0)
+    a = np.asarray(src).astype(np.float32)[rows] / 255.0
+    L = _lum(a * 255) / 255
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    sat = (mx - mn) / np.maximum(mx, 1e-3)
+    blue = a[..., 2] - a[..., 0]
+    top = np.quantile(L, 0.98)
+    bright = np.clip((L - top * 0.62) / (top * 0.18), 0, 1)
+    hue_ok = np.clip((blue + 0.02) / 0.06, 0, 1) * 0.6 + np.clip((0.25 - sat) / 0.15, 0, 1) * 0.4
+    green = np.clip((a[..., 1] - np.maximum(a[..., 0], a[..., 2]) - 0.01) / 0.04, 0, 1)
+    skyness = np.clip(bright * np.clip(hue_ok, 0, 1) * (1 - green), 0, 1)
+    # 하늘 판정을 1칸 넓혀 잎 가장자리의 하늘빛 테를 지움, 지평선 아래(땅)는 다 보임
+    skyness = np.asarray(Image.fromarray((skyness * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))).astype(np.float32) / 255
+    alpha = 1 - skyness
+    alpha[el < 0] = 1
+    save_png(name, a * 255, alpha)
+    print('  숲 띠(실사):', name, '←', pid, (W, H), flush=True)
+
+
 def photo_textures():
     """받아 둔 실사 무늬로 바닥·벽·바위·나무껍질 그림을 바꿈 (밝기는 앱 재질에 맞게 맞춤)"""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -3159,6 +3218,7 @@ def main():
             band_ridge_pines('mid_ridge', 121, (70, 92, 96)),
             band_trees('near_pines', 131, 'pine'),
             band_trees('near_broad', 141, 'broad', count=110, dark=(22, 38, 20), lit=(86, 120, 56)),
+            photo_treeline('photo_pines', 'near_pines'), photo_treeline('photo_broad', 'near_broad'),
             band_cliffs('mid_cliffs', 151),
             band_village('mid_village', 161), band_village('mid_village_night', 161, night=True),
             band_city('far_city', 171), band_city('far_city_night', 171, night=True),

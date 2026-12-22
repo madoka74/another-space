@@ -34,6 +34,12 @@ PANOS = {
     'pano_peaks': ('drakensberg_solitary_mountain', 'drakensberg_solitary_mountain_puresky'),
 }
 
+# 방 둘레 숲 가장자리 띠 (0.5.91): 360° 사진에서 하늘을 지워 오려 냄 (make_assets.photo_treeline). 받지 못하면 직접 그린 나무 띠
+TREELINES = {
+    'photo_pines': 'forest_slope',                        # 캠핑장·통나무집: 바늘잎나무 숲과 바위 (나무가 수~수십 m 떨어짐)
+    'photo_broad': 'whipple_creek_regional_park_04',      # 숲: 넓은잎나무 숲
+}
+
 # 무늬 이름 → Poly Haven 무늬 (diffuse 2K)
 TEXTURES = {
     'grass': 'leafy_grass',         # 0.5.90: 2×2m 풀밭 (예전 aerial_grass_rock 은 15×15m 하늘 사진이라 1.8~2.2m 에 깔면 풀·돌이 7배 작게 보였음)
@@ -145,6 +151,7 @@ def main():
     ids = set(SKIES.values())
     for a, b in PANOS.values():
         ids |= {a, b}
+    ids |= set(TREELINES.values())
     jobs = [(sky_url(i), sky_path(i)) for i in sorted(ids)]
     jobs += [(tex_url(i), tex_path(i)) for i in sorted(set(TEXTURES.values()))]
     with ThreadPoolExecutor(4) as ex:

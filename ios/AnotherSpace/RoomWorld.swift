@@ -30,6 +30,9 @@ struct Decor {
         let size: ClosedRange<Float>
         let d: ClosedRange<Float>
     }
+    /// photo_* 띠 (0.5.91): 360° 실사 숲 사진에서 하늘을 지워 오려 낸 한 바퀴 띠 (make_assets.photo_treeline).
+    /// 방 반지름 + 14m(작은 방이면 가운데에서 약 18m)에 세우고 높이·아래 끝은 그 거리에서 사진의 고도(-6°~42°)와 같게 맞춘 값.
+    /// 예전 near_pines·near_broad(직접 그린 만화 같은 나무 실루엣)는 사진을 받지 못한 빌드에서 같은 이름으로 대신 씀
     var bands: [Band] = []
     var trees: [Trees] = []
     var rocks: Rocks? = nil
@@ -46,13 +49,13 @@ struct Decor {
         case "camp":
             d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0),
                        Band(tex: "mid_ridge", radius: 140, height: 32, base: -3, aspect: 4, layer: 1),
-                       Band(tex: "near_pines", radius: 34, relative: true, height: 20, base: -1, aspect: 2, layer: 2)]
+                       Band(tex: "photo_pines", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
             d.trees = [Trees(tex: "tree_pine", count: 18, h: 8...15, d: 3...20)]
             d.tents = true
             d.lanterns = true
         case "forest":
             d.bands = [Band(tex: "mid_ridge", radius: 140, height: 40, base: -3, aspect: 4, layer: 1),
-                       Band(tex: "near_broad", radius: 24, relative: true, height: 24, base: -1, aspect: 2, layer: 2)]
+                       Band(tex: "photo_broad", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
             d.trees = [Trees(tex: "tree_broad", count: 16, h: 10...18, d: 2...16),
                        Trees(tex: "tree_pine", count: 10, h: 12...20, d: 3...18)]
             d.rocks = Rocks(tex: "mossrock", count: 7, size: 0.4...1.2, d: 1.5...10)
@@ -85,7 +88,7 @@ struct Decor {
             break                    // 방음된 닫힌 방: 바깥 풍경 없음
         default:   // home
             d.bands = [Band(tex: "mid_ridge", radius: 140, height: 32, base: -3, aspect: 4, layer: 1),
-                       Band(tex: "near_pines", radius: 26, relative: true, height: 20, base: -1, aspect: 2, layer: 2)]
+                       Band(tex: "photo_pines", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
             d.trees = [Trees(tex: "tree_pine", count: 12, h: 9...16, d: 2...14)]
         }
         return d

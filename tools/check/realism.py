@@ -358,7 +358,7 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0, room_r=4.0):
         yb = eye + tb * d[..., 1]                       # 바닥 기준 높이
         vb = (yb - base) / height
         mb = (vb >= 0) & (vb < 1)
-        reps = 1.0 if name.startswith('pano') else max(1, round(2 * math.pi * radius / (height * asp.get(name, 4))))
+        reps = 1.0 if asp.get(name, 4) == 0 else max(1, round(2 * math.pi * radius / (height * asp.get(name, 4))))
         lod_b = np.log2(np.maximum(1e-6, pix * radius / (2 * math.pi * radius / reps / bt.levels[0].shape[1])))
         bc, ba = bt.sample(az[mb] / 360 * reps, vb[mb], np.full(mb.sum(), lod_b), wrap_v=False)
         k = hz * 1.2 if layer == 0 else (np.minimum(tint * 0.62 + hz * 0.45, hz) if layer == 1 else tint)
@@ -388,7 +388,7 @@ def bands_of(place, room_r=4.0):
     seg = seg[:len(key) + nxt.start()] if nxt else seg
     out = []
     for m in re.finditer(r'Band\(tex: "(\w+)"[^)]*?radius: ([\d.]+)(, relative: true)?, height: ([\d.]+), base: ([-\d.]+), aspect: ([\d.]+), layer: (\d)\)', seg):
-        asp[m.group(1)] = float(m.group(6)) or 1
+        asp[m.group(1)] = float(m.group(6))
         r = float(m.group(2)) + (room_r if m.group(3) else 0)
         out.append((m.group(1), r, float(m.group(4)), float(m.group(5)), int(m.group(7))))
     return out
