@@ -1834,8 +1834,11 @@ final class RoomWorld {
             // aspect 0 = 한 바퀴짜리 실사 풍경 띠 (되풀이하지 않음)
             let reps: Float = b.aspect == 0 ? 1 : max(1, (2 * .pi * r / (b.height * b.aspect)).rounded())
             var geo = Geo()
+            // 한 바퀴짜리 실사 풍경(aspect 0)은 돌리지 않음: 그림을 만들 때 사진의 해를 앱의 해 방향(135°)에 맞춰 두어,
+            // 산의 밝은 쪽이 하늘의 해·벽 그늘과 같은 쪽 (0.5.89 까지는 방마다 무작위로 돌아 산은 엉뚱한 쪽에서 해를 받았음)
+            let ph = Float.random(in: 0...6.28, using: &g)
             geo.ring(center: SIMD3<Float>(center.x, floorY + b.base, center.z), radius: r, y0: 0, y1: b.height,
-                     repeats: reps, segments: r > 100 ? 128 : 72, phase: Float.random(in: 0...6.28, using: &g))
+                     repeats: reps, segments: r > 100 ? 128 : 72, phase: b.aspect == 0 ? 0 : ph)
             if let e = geo.entity("band_\(b.tex)", Tex.cutout(tex, tint: k)) {
                 layer(e, 2 + b.layer)
                 world.addChild(e)

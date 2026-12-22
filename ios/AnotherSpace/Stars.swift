@@ -400,13 +400,13 @@ final class SkyStars {
         for g in groups { g.picked = false }
     }
 
-    /// 달: 고도 30도쯤(방마다 다른 방향), 보이는 지름 2.2도 + 둘레 은은한 달무리
+    /// 달: 밤 세계의 빛이 오는 쪽(Worlds.sunDir("night") = 방위 135°, 고도 34°), 보이는 지름 2.2도 + 둘레 은은한 달무리
     private func addMoon(_ room: RoomRec) {
-        // 테마·날씨·시간을 바꿔 세계를 새로 그릴 때마다 달 모양·자리가 새로 정해짐 (예전엔 방 번호로만 정해 늘 같은 모양이었음)
+        // 테마·날씨·시간을 바꿔 세계를 새로 그릴 때마다 달 모양이 새로 정해짐 (예전엔 방 번호로만 정해 늘 같은 모양이었음)
+        // 0.5.90: 자리는 밤에 벽·가구·텐트를 비추는 달빛 방향과 같게. 0.5.89 까지는 방위를 무작위로 골라,
+        // 달은 등 뒤에 떠 있는데 눈앞 벽면이 달빛을 받아 밝은 식으로 빛과 그늘이 달과 어긋났음
         var rg = SystemRandomNumberGenerator()
-        let az = Float.random(in: 0...(2 * .pi), using: &rg)
-        let alt: Float = Float.random(in: 0.42...0.62, using: &rg)
-        let v = simd_normalize(SIMD3<Float>(cos(alt) * cos(az), sin(alt), cos(alt) * sin(az)))
+        let v = Worlds.sunDir(room.time)
         let dist = R * 0.95
         // 달 모양 (방마다 하나): 0 초승달 · 1 상현 · 2 차는 달 · 3 보름 · 4 기우는 달 · 5 하현 · 6 그믐달
         let phase = Int.random(in: 0...6, using: &rg)

@@ -304,6 +304,10 @@ def skies():
                 img = sky(t, c, cloud_tex)
                 print('  하늘(직접 그림):', t, c, flush=True)
             save_jpg(f'sky_{t}_{c}', _sky_seam(img), folder='sky', q=95)
+    # 사진마다 잰 해 방향 (돌리기 전) — 사실감 점검 기록용
+    import json
+    with open(os.path.join(OUT, 'sky', 'sun_meta.json'), 'w') as f:
+        json.dump(SKY_META, f, indent=1, sort_keys=True)
 
 
 def _ph_sky(t, c):
@@ -328,7 +332,39 @@ def _ph_sky(t, c):
     bw = int(round((w + 2 * pad) * k))
     big = big.resize((bw, SH), Image.LANCZOS)
     x0 = int(round(pad * k))
-    return np.asarray(big).astype(np.float32)[:, x0:x0 + SW]
+    out = np.asarray(big).astype(np.float32)[:, x0:x0 + SW]
+    return np.roll(out, _sun_shift(out, i), axis=1)
+
+
+SKY_META = {}
+
+
+def sun_of(a):
+    """하늘 반구 그림(가로 360°, 맨 위 = 꼭대기, 맨 아래 = 지평선)에서 해 방위·고도(°)와 또렷함(0~1).
+    가장 밝은 곳만 남게 밝기를 키워 방위를 원형 평균. 또렷함 = 평균 벡터 길이 (해가 한쪽에 몰려 있을수록 1).
+    tools/check/realism.py 의 sun_of 와 같은 계산 (검사가 같은 눈금으로 잼)"""
+    H, W = a.shape[:2]
+    L = _lum(a) / 255.0
+    el = (1 - (np.arange(H) + 0.5) / H) * 90
+    az = (np.arange(W) + 0.5) / W * 360
+    w = np.clip(L - np.quantile(L, 0.9), 0, None) ** 3 * (np.cos(np.radians(el))[:, None])
+    s = w.sum()
+    if s <= 1e-9:
+        return None, None, 0.0
+    cx = (w * np.cos(np.radians(az))[None, :]).sum() / s
+    cz = (w * np.sin(np.radians(az))[None, :]).sum() / s
+    return math.degrees(math.atan2(cz, cx)) % 360, float((w.sum(axis=1) * el).sum() / s), math.hypot(cx, cz)
+
+
+def _sun_shift(a, pid):
+    """실사 하늘을 가로로 돌려 사진 속 해가 앱의 해 방향(SUN_AZ = Worlds.sunDir 방위)에 오게 하는 칸 수.
+    0.5.89 까지는 사진을 찍힌 그대로 써서, 하늘의 해(해질녘 노을)는 아무 쪽에 있는데 벽·텐트·가구의 밝은 면과 그늘은
+    늘 방위 135° 해를 기준으로 칠해져 빛과 그늘 방향이 하늘과 어긋났음. 해가 또렷하지 않은(흐림·밤) 사진은 돌리지 않음"""
+    az, el, R = sun_of(a)
+    SKY_META[pid] = dict(az=None if az is None else round(az, 1), el=None if el is None else round(el, 1), sharp=round(R, 2))
+    if az is None or R < 0.55:
+        return 0
+    return int(round((SUN_AZ - az) / 360.0 * a.shape[1]))
 
 
 def _lum(a):
@@ -445,6 +481,14 @@ def photo_band(name):
         fi = Image.open(fp).convert('RGB')
         pi = Image.open(pp).convert('RGB').resize(fi.size, Image.LANCZOS)
         W0, H0 = fi.size
+        # 하늘과 같은 규칙으로 돌림: 이 풍경 사진의 해를 앱의 해 방향(135°)으로 — 산의 밝은 쪽·그늘이 하늘의 해·벽 그늘과 같은 쪽.
+        # (앱은 한 바퀴 실사 띠를 돌리지 않고 그대로 붙임: RoomWorld.addBands 의 aspect 0 띠는 phase 0)
+        sm = np.asarray(fi.resize((2048, H0 * 2048 // W0), Image.BILINEAR)).astype(np.float32)
+        sh = _sun_shift(sm[: sm.shape[0] // 2], full_id)
+        if sh:
+            sh0 = int(round(sh / 2048 * W0))
+            fi = Image.fromarray(np.roll(np.asarray(fi), sh0, axis=1))
+            pi = Image.fromarray(np.roll(np.asarray(pi), sh0, axis=1))
         y0 = int((0.5 - el_hi / 180.0) * H0); y1 = int((0.5 - el_lo / 180.0) * H0)
         f = np.asarray(fi.crop((0, y0, W0, y1))).astype(np.float32)
         q = np.asarray(pi.crop((0, y0, W0, y1))).astype(np.float32)

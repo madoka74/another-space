@@ -1,0 +1,55 @@
+# 사실감 점검 (0.5.90~) — 자세한 설명: docs/WORKLOG.md '자동 검사', tools/check/realism.py
+# 빌드 때와 같은 그림 재료(Poly Haven 실사 하늘·무늬 포함)를 리눅스에서 만들어
+#  - 성능 예산(그림 메모리)·하늘 해 방향을 재고 (실패하면 이 실행이 실패),
+#  - 장소·시간마다 사람 눈높이 미리보기 그림과 무늬·하늘 모음을 docs/realism/ 에 올림 (사람·Claude 가 실제 사진과 나란히 봄)
+# 그림 재료나 장소 모습 코드를 바꾸면 저절로 돌고, Actions 탭에서 '사실감 점검' → Run workflow 로도 돌림
+name: 사실감 점검
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/make_assets.py', 'tools/fetch_env.py', 'tools/check/realism.py', 'ios/AnotherSpace/Worlds.swift',
+            'ios/AnotherSpace/RoomWorld.swift', '.github/workflows/realism.yml']
+concurrency: { group: realism, cancel-in-progress: true }
+permissions:
+  contents: write
+jobs:
+  realism:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: 실사 재료 캐시 (리눅스용)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/another-space
+          key: ph-assets-linux-${{ hashFiles('tools/fetch_env.py') }}
+          restore-keys: ph-assets-linux-
+      - name: 그림 재료 만들기 (빌드와 같은 그림 — 소리는 빼고)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy pillow
+          rm -rf ios/AnotherSpace/Resources/tex ios/AnotherSpace/Resources/sky
+          "$RUNNER_TEMP/venv/bin/python" tools/make_assets.py env sky bands barriers trees floors cat art lines > make_assets.log 2>&1 || { tail -60 make_assets.log; exit 1; }
+          grep -E "실사|못 받음|직접 그림|오려 내기" make_assets.log | head -80 || true
+          cat ios/AnotherSpace/Resources/sky/sun_meta.json || true
+      - name: 사실감 점검 (성능 예산·해 방향·무늬 크기·미리보기)
+        run: |
+          set -o pipefail
+          rm -rf docs/realism
+          "$RUNNER_TEMP/venv/bin/python" tools/check/realism.py --out docs/realism 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 결과 그림을 저장소에 올림 (docs/realism)
+        if: always()
+        run: |
+          [ -d docs/realism ] || exit 0
+          cp ios/AnotherSpace/Resources/sky/sun_meta.json docs/realism/ 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/realism tools/check/budget_baseline.json 2>/dev/null || git add docs/realism
+          git diff --cached --quiet && { echo "바뀐 것 없음"; exit 0; }
+          git commit -q -m "사실감 점검 결과 (${GITHUB_SHA::7}) [skip ci]"
+          for i in 1 2 3 4; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1

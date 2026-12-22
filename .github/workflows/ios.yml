@@ -63,6 +63,12 @@ jobs:
       # 0.5.88: 코드가 이름으로 부르는 그림·소리가 앱에 다 담기는지 (없으면 앱은 멈추지 않고 그것만 조용히 빠짐 → 여기서 잡음)
       - name: 코드가 부르는 그림·소리 이름이 다 있는지 (tools/check/res_check.py)
         run: python3 tools/check/res_check.py
+      # 0.5.90: 성능 예산(그림 메모리가 기준보다 5% 넘게 늘면, 한 장이 너무 크면 빌드 안 함)·하늘 해 방향이 앱 그늘 방향과 같은지
+      # (예전 사실감 작업에서 큰 그림이 쌓여 화면이 버벅이고 두 겹으로 보였음 — docs/WORKLOG.md 0.5.90)
+      - name: 성능 예산·해 방향 (tools/check/realism.py)
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/venv/bin/python" tools/check/realism.py --budget-only 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: XcodeGen으로 프로젝트 만들기
         run: |
           brew install xcodegen
