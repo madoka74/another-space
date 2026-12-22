@@ -60,6 +60,20 @@ final class PinTests: XCTestCase {
         XCTAssertEqual(sb.u0, 4.07, accuracy: 1e-5, "이웃이 끈 변에 맞춰 오지 않음")
     }
 
+    /// 검사가 찾은 집(seed 20): 손대지 않은 변(방1 오른쪽)이 손으로 정한 변(방2 ㄱ자 아래쪽 왼변)과 방2 위쪽 왼변 사이에 낌 →
+    /// 예전 고침에선 두 쪽 가운데를 오가다 5cm 어긋난 채 멈춰, 정리를 또 누르면 방2 가 또 5cm 움직였음. 세 변이 손으로 정한 줄로 모여야 함
+    func testRegressionChainToPinnedEdge() {
+        var d = Gen.fromList([(1, 1, 0.4, 1.95, 3.249547, 5.93985), (2, 2, 3.440825, 0.58212113, 8.282892, 4.199827),
+                              (3, 2, 3.440825, 4.199827, 5.894035, 5.0310397), (4, 0, 1.1087066, 5.7803617, 2.1961403, 6.1115613)])
+        var l = d.shapes
+        l[2].pin = 9; l[3].pin = 2
+        d.rec.shapes = l
+        d.tidy(full: false)
+        XCTAssertTrue(Self.issues(d).isEmpty, "정리 뒤에도 어긋난 곳 \(Self.issues(d)): \(LayoutTests.dump(d))")
+        XCTAssertEqual(d.shapes[0].u1, 3.440825, accuracy: 1e-5)
+        XCTAssertEqual(d.shapes[1].u0, 3.440825, accuracy: 1e-5)
+    }
+
     /// 화살표로 옮긴 문은 문 자리 맞추기가 옮기지 않음
     func testNudgedDoorStays() {
         var d = Gen.empty()

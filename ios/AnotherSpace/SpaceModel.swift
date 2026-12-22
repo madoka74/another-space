@@ -286,6 +286,9 @@ struct SpaceData: Equatable {
         }
         func overlap(_ a0: Float, _ a1: Float, _ b0: Float, _ b1: Float) -> Float { min(a1, b1) - max(a0, b0) }
         let rooms = list.indices.filter { !list[$0].isDoor }
+        // 이번 정리에서 붙잡힌 변 [u0, v0, u1, v1]: 손으로 정한 변 + 그 변에 맞춰 붙은 변 (그 뒤로는 그 줄을 따라 이웃도 같은 줄로 모임 —
+        // 붙잡지 않으면 손으로 정한 변과 다른 방 변 사이에 낀 변이 두 쪽 가운데를 오가다 5cm 어긋난 채 멈춰, 정리를 또 누르면 또 바뀌었음)
+        var lock: [[Bool]] = list.map { s in [ShapeRec.pinU0, ShapeRec.pinV0, ShapeRec.pinU1, ShapeRec.pinV1].map { s.pinned($0) } }
         // ② 틈·겹침 붙이기 (되풀이: 한 변이 여러 이웃과 맞닿을 수 있음).
         // (0.5.88) 예전엔 3번만 해서, 세 사각형이 한 줄에서 만나면 끝나지 않은 채 멈춤 → 정리를 다시 누를 때마다 또 5cm씩 움직이고
         // 방 구성 화면의 '정리하면 바뀔 곳' 표시가 정리 뒤에도 남았음. 더 바뀌지 않을 때까지(최대 20번)
@@ -294,16 +297,18 @@ struct SpaceData: Equatable {
             for i in rooms {
                 for j in rooms where j != i {
                     let a = list[i], b = list[j]
-                    // 한쪽만 손으로 정했으면 다른 쪽이 그 변에 맞춤, 둘 다 손으로 정했으면 그대로
-                    let pa = a.pinned(ShapeRec.pinU1), pb = b.pinned(ShapeRec.pinU0)
+                    // 한쪽만 붙잡혔으면(손으로 정함) 다른 쪽이 그 변에 맞춰 붙잡힘, 둘 다면 그대로
+                    let pa = lock[i][2], pb = lock[j][0]
                     if !(pa && pb), overlap(a.v0, a.v1, b.v0, b.v1) > 0.2, abs(a.u1 - b.u0) <= 0.3, a.u0 < b.u0, a.u1 < b.u1 {
                         let m = pa ? a.u1 : (pb ? b.u0 : r5((a.u1 + b.u0) / 2))
                         list[i].u1 = m; list[j].u0 = m
+                        if pa || pb { lock[i][2] = true; lock[j][0] = true }
                     }
-                    let qa = a.pinned(ShapeRec.pinV1), qb = b.pinned(ShapeRec.pinV0)
+                    let qa = lock[i][3], qb = lock[j][1]
                     if !(qa && qb), overlap(a.u0, a.u1, b.u0, b.u1) > 0.2, abs(a.v1 - b.v0) <= 0.3, a.v0 < b.v0, a.v1 < b.v1 {
                         let m = qa ? a.v1 : (qb ? b.v0 : r5((a.v1 + b.v0) / 2))
                         list[i].v1 = m; list[j].v0 = m
+                        if qa || qb { lock[i][3] = true; lock[j][1] = true }
                     }
                 }
             }
