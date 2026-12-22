@@ -38,7 +38,7 @@ jobs:
       - name: 사실감 점검 (성능 예산·해 방향·무늬 크기·미리보기)
         run: |
           set -o pipefail
-          rm -rf docs/realism
+          find docs/realism -maxdepth 1 -type f -delete 2>/dev/null || true      # before_* (고치기 전 그림)은 남김
           "$RUNNER_TEMP/venv/bin/python" tools/check/realism.py --out docs/realism 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 바꿀 실사 무늬 후보 모음 (손으로 돌릴 때만)
         if: ${{ inputs.candidates }}

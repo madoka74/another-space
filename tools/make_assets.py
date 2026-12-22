@@ -303,7 +303,13 @@ def skies():
             if img is None:
                 img = sky(t, c, cloud_tex)
                 print('  하늘(직접 그림):', t, c, flush=True)
-            save_jpg(f'sky_{t}_{c}', _sky_seam(img), folder='sky', q=95)
+            img = _sky_seam(img)
+            save_jpg(f'sky_{t}_{c}', img, folder='sky', q=95)
+            LIGHT[f'sky_{t}_{c}'] = sky_light(img)
+    # 하늘마다 실제로 띤 빛 (앱 Worlds.skyLight): 바깥 장소의 빛깔(amb)과 먼 풍경이 물드는 지평선 빛(hor)
+    import json as _json
+    with open(os.path.join(OUT, 'sky', 'light.json'), 'w') as f:
+        _json.dump(LIGHT, f, indent=1, sort_keys=True)
     # 사진마다 잰 해 방향 (돌리기 전) — 사실감 점검 기록용
     import json
     with open(os.path.join(OUT, 'sky', 'sun_meta.json'), 'w') as f:
@@ -337,6 +343,20 @@ def _ph_sky(t, c):
 
 
 SKY_META = {}
+LIGHT = {}
+
+
+def sky_light(img):
+    """하늘 반구 그림 → amb: 하늘 전체(입체각만큼) 평균 빛깔, hor: 지평선 둘레(고도 0~6°) 평균 빛깔.
+    밝기는 화면에 보이는 빛(선형)으로 평균한 뒤 다시 sRGB 로 (0~1)"""
+    H = img.shape[0]
+    lin = (np.clip(img, 0, 255) / 255.0) ** 2.2
+    el = (1 - (np.arange(H) + 0.5) / H) * 90
+    w = np.cos(np.radians(el))
+    amb = (lin.mean(axis=1) * w[:, None]).sum(axis=0) / w.sum()
+    hor = lin[el < 6].mean(axis=(0, 1))
+    enc = lambda v: [round(float(x), 4) for x in np.clip(v, 0, 1) ** (1 / 2.2)]
+    return dict(amb=enc(amb), hor=enc(hor))
 
 
 def sun_of(a):

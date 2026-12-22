@@ -10,7 +10,7 @@ struct AxisItem: Hashable {
 /// 장소마다 어떻게 보일지
 struct WorldStyle {
     let floor: String               // 방 바닥 무늬 (tex)
-    let floorTile: Float            // 무늬 한 장이 덮는 길이(m)
+    let floorTile: Float            // 무늬 한 장이 덮는 길이(m). 실사 무늬는 사진의 실제 크기의 0.7~1.45배 안 (tools/check/realism.py 가 잼)
     let wall: String                // 실내 장소의 벽 무늬 (바깥 장소는 벽이 트인 풍경 + 울타리)
     let wallTile: Float
     let prop: String                // 가구·물건 무늬
@@ -104,11 +104,11 @@ enum Worlds {
                               open: true, barrier: "barrier_camp", barrierH: 1.3, ground: "grass", groundTile: 2.2,
                               groundFar: [0.20, 0.30, 0.14], skylight: false)
         case "forest":
-            return WorldStyle(floor: "moss", floorTile: 1.6, wall: "", wallTile: 1, prop: "mossrock", propTile: 0.9, propTint: w,
+            return WorldStyle(floor: "moss", floorTile: 1.6, wall: "", wallTile: 1, prop: "mossrock", propTile: 2.1, propTint: w,
                               open: true, barrier: "barrier_forest", barrierH: 1.7, ground: "moss", groundTile: 2.0,
                               groundFar: [0.13, 0.20, 0.10], skylight: false)
         case "valley":
-            return WorldStyle(floor: "pebble", floorTile: 1.4, wall: "", wallTile: 1, prop: "rock", propTile: 0.9, propTint: w,
+            return WorldStyle(floor: "pebble", floorTile: 1.7, wall: "", wallTile: 1, prop: "rock", propTile: 0.9, propTint: w,
                               open: true, barrier: "barrier_valley", barrierH: 1.4, ground: "pebble", groundTile: 1.8,
                               groundFar: [0.40, 0.37, 0.32], skylight: false)
         case "sea":
@@ -120,7 +120,7 @@ enum Worlds {
                               open: true, barrier: "barrier_village", barrierH: 1.5, ground: "grass", groundTile: 2.2,
                               groundFar: [0.30, 0.38, 0.18], skylight: false)
         case "city":
-            return WorldStyle(floor: "roof", floorTile: 2.4, wall: "", wallTile: 1, prop: "concrete", propTile: 1.0, propTint: w,
+            return WorldStyle(floor: "roof", floorTile: 2.4, wall: "", wallTile: 1, prop: "concrete", propTile: 2.2, propTint: w,
                               open: true, barrier: "barrier_city", barrierH: 1.15, ground: "roof", groundTile: 2.4,
                               groundFar: [0.16, 0.16, 0.18], skylight: false)
         case "cafe":
@@ -154,8 +154,35 @@ enum Worlds {
         }
     }
 
-    /// 먼 풍경이 물드는 지평선 빛 (하늘 그림의 지평선 색과 맞춤). 비·눈·흐림이면 잿빛으로
+    /// 하늘 그림에서 잰 빛 (tools/make_assets.py 가 sky/light.json 에 적음): amb = 하늘 전체의 평균 빛깔(땅·물건이 받는 빛),
+    /// hor = 지평선 둘레(고도 0~6°)의 평균 빛깔. 둘 다 0~1 (sRGB). 그림이 없으면(검사·예전 빌드) nil → 손으로 정한 값
+    static let skyLight: [String: [String: [Float]]] = {
+        guard let u = Bundle.main.url(forResource: "light", withExtension: "json", subdirectory: "sky"),
+              let d = try? Data(contentsOf: u),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: [String: [Double]]] else { return [:] }
+        return j.mapValues { $0.mapValues { $0.map { Float($0) } } }
+    }()
+
+    static func skyLight(_ time: String, weather: String, _ key: String) -> SIMD3<Float>? {
+        guard let v = skyLight[skyName(time: time, weather: weather)]?[key], v.count == 3 else { return nil }
+        return SIMD3<Float>(v[0], v[1], v[2])
+    }
+
+    /// 바깥 장소의 빛: 밝기는 시간·날씨대로(timeTint × weatherDim — 밤에도 바닥이 보이게 정한 값), 빛깔은 그 방 하늘 그림이 실제로 띤 빛깔.
+    /// 0.5.89 까지는 빛깔도 손으로 정해(해질녘 [1.06, 0.62, 0.40]), 실사 하늘은 옅은 파랑에 노을이 한쪽만 물들었는데
+    /// 땅·울타리·가구는 온통 짙은 주황으로 칠해져 하늘과 따로 놀았음 (docs/realism 미리보기)
+    static func outdoorTint(_ base: SIMD3<Float>, time: String, weather: String) -> SIMD3<Float> {
+        guard let a = skyLight(time, weather: weather, "amb") else { return base }
+        let m = (a.x + a.y + a.z) / 3
+        guard m > 0.002 else { return base }
+        let level = (base.x + base.y + base.z) / 3
+        return a / m * level
+    }
+
+    /// 먼 풍경이 물드는 지평선 빛 (하늘 그림의 지평선 색과 맞춤). 비·눈·흐림이면 잿빛으로.
+    /// 0.5.90: 하늘 그림에서 잰 지평선 빛깔이 있으면 그것 (실사 하늘은 손으로 정한 값과 달랐음 — 밤엔 훨씬 어두움)
     static func haze(_ time: String, weather: String) -> SIMD3<Float> {
+        if let h = skyLight(time, weather: weather, "hor") { return h }
         var h: SIMD3<Float>
         switch time {
         case "dawn": h = [0.95, 0.70, 0.66]

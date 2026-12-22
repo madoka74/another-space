@@ -277,10 +277,23 @@ class Tex2:
         return out, aout
 
 
-def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0):
+def sky_light(name):
+    p = os.path.join(RES, 'sky', 'light.json')
+    if not os.path.exists(p):
+        return None
+    return json.load(open(p)).get(name)
+
+
+def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0, room_r=4.0):
+    """앱 RoomWorld 와 같은 규칙: tint = timeTint 밝기 × 하늘 빛깔(Worlds.outdoorTint), haze = 하늘 지평선 빛(Worlds.haze),
+    가운데 띠 = min(tint·0.62 + haze·0.45, haze). 방은 반지름 room_r m 로 봄 (방 둘레 띠의 거리)"""
     sky_name = f'sky_{time}_clear'
     sky = Tex2(os.path.join(RES, 'sky', sky_name + '.jpg'))
     tint = time_tint(time, place)
+    lt = sky_light(sky_name)
+    if lt:
+        a = np.array(lt['amb'])
+        tint = a / max(a.mean(), 1e-3) * tint.mean()
     eye = 1.6
     yaw = math.radians(yaw_deg)
     f = (W / 2) / math.tan(math.radians(hfov / 2))
@@ -299,7 +312,7 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0):
     lod_sky = np.log2(np.maximum(1e-6, pix / (2 * math.pi / 4096)))
     col, _ = sky.sample(az / 360, v, np.full(el.shape, lod_sky), wrap_v=False)
     # 먼 땅 (지름 1200m, 바닥 0.4m 아래, 한 빛)
-    hz = haze(time)
+    hz = np.array(lt['hor']) if lt else haze(time)
     far = np.array(st.get('groundFar', [0.2, 0.3, 0.14])) * tint
     down = d[..., 1] < 0
     t_far = (eye + 0.4) / np.maximum(1e-6, -d[..., 1])
@@ -328,7 +341,7 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0):
         safe = tint * max(1.0, 0.3 / max(tint.max(), 1e-3))
         col[mm] = gc * (safe ** 2.2)[None, :]
     # 지평선 띠 (먼 실사 풍경만 — 가운데 장소의 큰 띠)
-    for band in bands_of(place):
+    for band in sorted(bands_of(place, room_r), key=lambda b: -b[1]):
         name, radius, height, base, layer = band
         bp = os.path.join(RES, 'tex', name + '.png')
         if not os.path.exists(bp):
@@ -339,10 +352,10 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0):
         yb = eye + tb * d[..., 1]                       # 바닥 기준 높이
         vb = (yb - base) / height
         mb = (vb >= 0) & (vb < 1)
-        reps = 1.0 if name.startswith('pano') else max(1, round(2 * math.pi * radius / (height * (8 if 'island' in name else 4))))
+        reps = 1.0 if name.startswith('pano') else max(1, round(2 * math.pi * radius / (height * asp.get(name, 4))))
         lod_b = np.log2(np.maximum(1e-6, pix * radius / (2 * math.pi * radius / reps / bt.levels[0].shape[1])))
         bc, ba = bt.sample(az[mb] / 360 * reps, vb[mb], np.full(mb.sum(), lod_b), wrap_v=False)
-        k = hz * 1.2 if layer == 0 else (tint * 0.62 + hz * 0.45 if layer == 1 else tint)
+        k = hz * 1.2 if layer == 0 else (np.minimum(tint * 0.62 + hz * 0.45, hz) if layer == 1 else tint)
         a = (ba >= 0.5).astype(float)[:, None]
         # 띠보다 가까운 땅이면 땅이 앞 (가까운 땅은 80m 안)
         cur = col[mb]
@@ -353,8 +366,11 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0):
     return (out * 255).astype(np.uint8)
 
 
-def bands_of(place):
-    """RoomWorld.swift Decor.of 에서 먼 띠 (반지름 100m 넘는 것) 를 읽음"""
+asp = {}
+
+
+def bands_of(place, room_r=4.0):
+    """RoomWorld.swift Decor.of 의 지평선 띠 (relative 띠는 방 반지름 room_r 를 더함)"""
     s = open(os.path.join(SRC, 'RoomWorld.swift'), encoding='utf-8').read()
     body = s[s.index('static func of(_ place: String) -> Decor'):]
     body = body[:body.index('return d')]
@@ -365,10 +381,10 @@ def bands_of(place):
     nxt = re.search(r'\n\s*(case "|default:)', seg[len(key):])
     seg = seg[:len(key) + nxt.start()] if nxt else seg
     out = []
-    for m in re.finditer(r'Band\(tex: "(\w+)"[^)]*?radius: ([\d.]+)(, relative: true)?, height: ([\d.]+), base: ([-\d.]+)[^)]*layer: (\d)\)', seg):
-        if m.group(3):
-            continue
-        out.append((m.group(1), float(m.group(2)), float(m.group(4)), float(m.group(5)), int(m.group(6))))
+    for m in re.finditer(r'Band\(tex: "(\w+)"[^)]*?radius: ([\d.]+)(, relative: true)?, height: ([\d.]+), base: ([-\d.]+), aspect: ([\d.]+), layer: (\d)\)', seg):
+        asp[m.group(1)] = float(m.group(6)) or 1
+        r = float(m.group(2)) + (room_r if m.group(3) else 0)
+        out.append((m.group(1), r, float(m.group(4)), float(m.group(5)), int(m.group(7))))
     return out
 
 

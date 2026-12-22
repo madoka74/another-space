@@ -212,6 +212,7 @@ final class RoomWorld {
         angle = d.rec.angle
         // 음악감상실은 창 없는 방음된 방: 날씨에 따라 어두워지지 않음
         tint = Worlds.timeTint(r.time, indoor: Worlds.indoor(r.place)) * (r.place == "music" ? 1 : Worlds.weatherDim(r.weather))
+        if !Worlds.indoor(r.place) { tint = Worlds.outdoorTint(tint, time: r.time, weather: r.weather) }      // 빛깔은 하늘 그림대로 (0.5.90)
         shades = Worlds.contrast(r.time, weather: r.weather)
         if host == nil { world.components.set(WorldComponent()) }
         Tex.with(look) { build(d, layout) }
@@ -1827,9 +1828,11 @@ final class RoomWorld {
             } else {
                 switch b.layer {
                 case 0: k = haze * 1.2
-                case 1: k = fog ? tint * 0.35 + haze * 0.75 : tint * 0.62 + haze * 0.45
+                case 1: k = simd_min(fog ? tint * 0.35 + haze * 0.75 : tint * 0.62 + haze * 0.45, haze)
                 default: k = fog ? tint * 0.7 + haze * 0.3 : tint
                 }
+                // 0.5.90: 멀리 있는 능선(가운데 띠)은 그 뒤 지평선 하늘보다 밝지 않게 — 스스로 빛나지 않는 산이 밤하늘보다 밝게 떠 보였음.
+                // (낮엔 지평선이 밝아 거의 그대로, 밤·해질녘 반대쪽은 하늘보다 어두운 실루엣)
             }
             // aspect 0 = 한 바퀴짜리 실사 풍경 띠 (되풀이하지 않음)
             let reps: Float = b.aspect == 0 ? 1 : max(1, (2 * .pi * r / (b.height * b.aspect)).rounded())
