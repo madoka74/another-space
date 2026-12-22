@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       candidates: { description: 'Poly Haven 무늬 후보 모음 (예: grass:1-5 sand:1-5)', required: false, default: '' }
+      treeline: { description: '숲 가장자리 띠 오려 보기 (Poly Haven 360° 사진 id 들)', required: false, default: '' }
   push:
     branches: [main]
     paths: ['tools/make_assets.py', 'tools/fetch_env.py', 'tools/check/realism.py', 'ios/AnotherSpace/Worlds.swift',
@@ -45,6 +46,11 @@ jobs:
         env: { CANDS: '${{ inputs.candidates }}' }
         run: |
           "$RUNNER_TEMP/venv/bin/python" tools/check/ph_candidates.py docs/realism $CANDS
+      - name: 숲 가장자리 띠 오려 보기 (손으로 돌릴 때만)
+        if: ${{ inputs.treeline }}
+        env: { IDS: '${{ inputs.treeline }}' }
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" tools/check/treeline_try.py docs/realism $IDS
       - name: 결과 그림을 저장소에 올림 (docs/realism)
         if: always()
         run: |
