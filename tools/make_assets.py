@@ -1542,6 +1542,7 @@ def foliage_cards():
     im = im.resize((Wp, Hp), Image.LANCZOS)
     arr = np.asarray(im).astype(np.float32)
     save_png('palm_frond', arr[..., :3], arr[..., 3] / 255)
+    photo_foliage()
     # 바람에 날리는 낙엽 입자 (흰 잎 모양 — 입자 색으로 물듦, 가운데 잎맥)
     S3 = 64
     im = Image.new('RGBA', (S3 * S2, S3 * S2), (0, 0, 0, 0))
@@ -1553,6 +1554,133 @@ def foliage_cards():
     arr = np.asarray(im).astype(np.float32)
     save_png('leaf_bit', arr[..., :3], arr[..., 3] / 255)
 
+
+
+def _sprites(img, keep, min_frac=0.0015):
+    """검은 바탕에 따로 찍힌 잎·가지 사진에서 하나씩 오려 냄 → [(RGB float, alpha 0~1, 밑동→끝 방향 단위 벡터)].
+    keep(평균 rgb, 넓이 비율, bbox 비율) 이 참인 것만"""
+    rgb = np.asarray(img.convert('RGB')).astype(np.float32)
+    H, W = rgb.shape[:2]
+    mx = rgb.max(axis=2)
+    alpha = np.clip((mx - 14) / 22, 0, 1)
+    f = 4                                                   # 1/4 로 줄여 덩어리 나누기 (파이썬 BFS 를 빠르게)
+    small = np.asarray(Image.fromarray((alpha * 255).astype(np.uint8)).resize((W // f, H // f), Image.BOX)) > 40
+    h, w = small.shape
+    lab = np.zeros((h, w), np.int32)
+    n = 0
+    for y0 in range(h):
+        for x0 in range(w):
+            if small[y0, x0] and not lab[y0, x0]:
+                n += 1
+                st = [(y0, x0)]; lab[y0, x0] = n
+                while st:
+                    y, x = st.pop()
+                    for yy, xx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1), (y - 1, x - 1), (y + 1, x + 1), (y - 1, x + 1), (y + 1, x - 1)):
+                        if 0 <= yy < h and 0 <= xx < w and small[yy, xx] and not lab[yy, xx]:
+                            lab[yy, xx] = n; st.append((yy, xx))
+    out = []
+    for i in range(1, n + 1):
+        ys, xs = np.nonzero(lab == i)
+        area = len(ys) / (h * w)
+        if area < min_frac:
+            continue
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        if (x1 - x0) > w * 0.6 or (y1 - y0) > h * 0.6:      # 무늬 판 전체에 걸친 것(나무껍질 조각 등)은 뺌
+            continue
+        m = (lab[y0:y1, x0:x1] == i).astype(np.uint8) * 255
+        m = Image.fromarray(m).filter(ImageFilter.MaxFilter(3)).resize(((x1 - x0) * f, (y1 - y0) * f), Image.NEAREST)
+        Y0, X0 = y0 * f, x0 * f
+        c = rgb[Y0:Y0 + m.size[1], X0:X0 + m.size[0]]
+        a = alpha[Y0:Y0 + m.size[1], X0:X0 + m.size[0]] * (np.asarray(m)[:c.shape[0], :c.shape[1]] > 0)
+        if a.sum() < 50:
+            continue
+        mean = (c * a[..., None]).sum((0, 1)) / a.sum()
+        if not keep(mean, area, (x1 - x0) / max(1, (y1 - y0))):
+            continue
+        # 밑동→끝 방향: 가장 긴 축(주성분)을 따라, 끝쪽 15% 에 픽셀이 적은 쪽(가는 줄기)이 밑동
+        yy, xx = np.nonzero(a > 0.5)
+        pts = np.stack([xx, yy], 1).astype(np.float32)
+        ctr = pts.mean(0)
+        _, _, vt = np.linalg.svd(pts - ctr, full_matrices=False)
+        ax = vt[0]
+        t = (pts - ctr) @ ax
+        lo, hi = np.quantile(t, 0.15), np.quantile(t, 0.85)
+        ax = ax if (t < lo).sum() <= (t > hi).sum() and np.abs((pts[t < lo] - ctr) @ vt[1]).mean() <= np.abs((pts[t > hi] - ctr) @ vt[1]).mean() else -ax
+        out.append((c, a, ax, ctr))
+    return out
+
+
+def _stamp(canvas, acc, spr, cx, cy, size, ang, shade):
+    """오린 잎·가지 하나를 (cx, cy) 에 긴 쪽 size px, 밑동→끝이 ang 방향이 되게 얹음 (먼저 얹은 것 위에)"""
+    c, a, ax, ctr = spr
+    L = max(c.shape[:2])
+    k = size / L
+    im = Image.fromarray(np.dstack([np.clip(c * shade, 0, 255), a * 255]).astype(np.uint8), 'RGBA')
+    im = im.resize((max(2, int(c.shape[1] * k)), max(2, int(c.shape[0] * k))), Image.LANCZOS)
+    cur = math.atan2(ax[1], ax[0])
+    im = im.rotate(math.degrees(cur - ang), resample=Image.BICUBIC, expand=True)
+    x, y = int(cx - im.size[0] / 2), int(cy - im.size[1] / 2)
+    canvas.alpha_composite(im, (max(0, x), max(0, y)), (max(0, -x), max(0, -y)))
+
+
+def photo_foliage():
+    """0.5.92: 입체 나무의 잎 판을 실사 잎·잔가지 사진으로 (Poly Haven 나무 모델 무늬, fetch_env.FOLIAGE). 크기·모양은 예전 그림과 같음
+    (leaf_clump 512×512 둥근 덩이, pine_branch 512×256 왼쪽 밑동→오른쪽 끝) — 앱의 잎 판 수·그리기 비용은 그대로. 사진이 없으면 예전 그림"""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fetch_env
+        lp, tp = fetch_env.foliage_path('leaves'), fetch_env.foliage_path('twigs')
+    except Exception as e:
+        print('  잎 사진 경로 실패:', e, flush=True)
+        return
+    S2 = 2
+    if os.path.exists(lp):
+        leaves = _sprites(Image.open(lp), lambda m, ar, asp: m[1] > m[2] * 1.1 and m[1] > 40)
+        print('  실사 잎 판: 넓은잎', len(leaves), '장 오림', flush=True)
+        if len(leaves) >= 3:
+            W = 512
+            r = rng(2111)
+            cv = Image.new('RGBA', (W * S2, W * S2), (0, 0, 0, 0))
+            jobs = []
+            for i in range(600):
+                ang = r.uniform(0, 2 * math.pi); rad = (r.random() ** 0.55) * W * 0.4
+                cx, cy = W / 2 + math.cos(ang) * rad, W / 2 + math.sin(ang) * rad * 0.9
+                # 위(빛 쪽)·바깥은 밝게, 아래·안쪽은 그늘 (예전 그림과 같은 규칙) — 그늘진 안쪽 잎부터 얹어 밝은 겉잎이 위에
+                light = float(np.clip(0.55 - (cy - W / 2) / W * 0.9 + (rad / W) * 0.3 + r.normal(0, 0.1), 0, 1))
+                jobs.append((light, cx, cy, ang))
+            for light, cx, cy, ang in sorted(jobs):
+                spr = leaves[r.integers(len(leaves))]
+                out_ang = math.atan2(cy - W / 2, cx - W / 2) + r.normal(0, 0.9)     # 잎끝이 대체로 바깥을 향함
+                _stamp(cv, None, spr, cx * S2, cy * S2, r.uniform(30, 48) * S2, out_ang, 0.38 + 0.72 * light)
+            cv = cv.resize((W, W), Image.LANCZOS)
+            arr = np.asarray(cv).astype(np.float32)
+            save_png('leaf_clump', arr[..., :3], arr[..., 3] / 255)
+    if os.path.exists(tp):
+        twigs = _sprites(Image.open(tp), lambda m, ar, asp: m[1] > m[0] * 1.02 and m[1] > 30)
+        print('  실사 잎 판: 전나무 잔가지', len(twigs), '개 오림', flush=True)
+        if len(twigs) >= 2:
+            Wb, Hb = 512, 256
+            r = rng(2112)
+            cv = Image.new('RGBA', (Wb * S2, Hb * S2), (0, 0, 0, 0))
+            d = ImageDraw.Draw(cv)
+            d.line([(8 * S2, Hb / 2 * S2), ((Wb - 10) * S2, (Hb / 2 - 6) * S2)], fill=(64, 48, 34, 255), width=4 * S2)
+            jobs = []
+            for i in range(70):
+                t = (i + r.random()) / 70
+                x = 12 + t * (Wb - 30); y = Hb / 2 - 6 * t
+                side = -1 if i % 2 else 1
+                size = (1 - t * 0.55) * r.uniform(95, 140)
+                ang = side * r.uniform(0.45, 1.15) + 0.15                      # 끝(오른쪽)으로 비스듬히 뻗음
+                bx, by = x + math.cos(ang) * size * 0.45, y + math.sin(ang) * size * 0.45
+                light = float(np.clip(0.62 - side * 0.18 + r.normal(0, 0.1), 0, 1))     # 아래(side +1)는 그늘
+                jobs.append((light, bx, by, size, ang))
+            for light, bx, by, size, ang in sorted(jobs):
+                _stamp(cv, None, twigs[r.integers(len(twigs))], bx * S2, by * S2, size * S2, ang, 0.45 + 0.7 * light)
+            # 맨 끝은 가지 방향으로 한 개
+            _stamp(cv, None, twigs[0], (Wb - 70) * S2, (Hb / 2 - 6) * S2, 120 * S2, -0.05, 1.0)
+            cv = cv.resize((Wb, Hb), Image.LANCZOS)
+            arr = np.asarray(cv).astype(np.float32)
+            save_png('pine_branch', arr[..., :3], arr[..., 3] / 255)
 
 # ───────────── 바닥·벽·물건 무늬 (1024, jpg) ─────────────
 N = 1024

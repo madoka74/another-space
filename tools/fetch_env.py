@@ -63,6 +63,12 @@ TEXTURES = {
     'walnut': 'american_walnut_veneer',   # 카페 가구 (윤나는 호두나무)
     'concrete': 'concrete_wall_003',      # 도시 옥상 구조물 (콘크리트)
 }
+# 0.5.92: 입체 나무 잎 판(leaf_clump·pine_branch)을 만들 실사 잎·잔가지 사진 — Poly Haven 3D 나무 모델의 무늬 (검은 바탕에 잎·가지를 따로 찍은 것, CC0).
+# make_assets.foliage_cards 가 잎·가지를 하나씩 오려 예전 직접 그린 잎 판과 같은 크기로 다시 짬 (받지 못하면 예전 그림)
+FOLIAGE = {
+    'leaves': ('island_tree_02', 'island_tree_02_leaves_diff_2k.jpg'),        # 넓은잎 8장
+    'twigs': ('fir_sapling_medium', 'fir_sapling_medium_twigs_diff_2k.jpg'),  # 전나무 잔가지
+}
 # 실제 녹음 효과음: BigSoundBank (https://bigsoundbank.com, CC0 — 출처 표기 없이 자유롭게 사용 가능) 번호.
 # make_assets.real_sfx 가 잘라·다듬어 앱 효과음 이름으로 바꿈 (받지 못하면 직접 만든 소리를 그대로 씀)
 SFX_IDS = [1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897,      # 고양이 야옹 #1~#9
@@ -147,6 +153,34 @@ def tex_path(i):
     return os.path.join(CACHE, 'tex', i + '.jpg')
 
 
+def foliage_path(key):
+    return os.path.join(CACHE, 'foliage', FOLIAGE[key][1])
+
+
+def foliage_url(key):
+    """모델 무늬 파일의 받을 주소 (Poly Haven 파일 목록에서 찾음)"""
+    import json
+    mid, fn = FOLIAGE[key]
+    req = urllib.request.Request(f'https://api.polyhaven.com/files/{mid}', headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        files = json.loads(r.read())
+    for res in files.get('gltf', {}).values():
+        for k, v in res.get('gltf', {}).get('include', {}).items():
+            if k.endswith(fn):
+                return v['url']
+    raise IOError('파일 목록에 없음: ' + fn)
+
+
+def get_foliage(key):
+    if os.path.exists(foliage_path(key)) and os.path.getsize(foliage_path(key)) > 50_000:
+        return True
+    try:
+        return get(foliage_url(key), foliage_path(key))
+    except Exception as e:
+        print('  못 받음 (잎 사진):', key, '|', e, flush=True)
+        return False
+
+
 def main():
     ids = set(SKIES.values())
     for a, b in PANOS.values():
@@ -156,6 +190,7 @@ def main():
     jobs += [(tex_url(i), tex_path(i)) for i in sorted(set(TEXTURES.values()))]
     with ThreadPoolExecutor(4) as ex:
         ok = list(ex.map(lambda j: get(*j), jobs))
+    ok += [get_foliage(k) for k in FOLIAGE]
     print(f'실사 재료: {sum(ok)}/{len(ok)}개 (캐시 {CACHE})', flush=True)
     with ThreadPoolExecutor(4) as ex:
         ok2 = list(ex.map(lambda i: get_small(sfx_url(i), sfx_path(i)), SFX_IDS))
