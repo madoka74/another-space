@@ -1,0 +1,67 @@
+{
+ "belfast_sunset_puresky": {
+  "az": 239.8,
+  "el": 8.0,
+  "sharp": 0.94
+ },
+ "kloofendal_28d_misty_puresky": {
+  "az": 170.4,
+  "el": 26.4,
+  "sharp": 0.99
+ },
+ "kloofendal_38d_partly_cloudy_puresky": {
+  "az": 214.5,
+  "el": 34.5,
+  "sharp": 0.97
+ },
+ "kloofendal_43d_clear_puresky": {
+  "az": 215.0,
+  "el": 25.6,
+  "sharp": 0.98
+ },
+ "kloofendal_48d_partly_cloudy_puresky": {
+  "az": 217.1,
+  "el": 45.6,
+  "sharp": 0.94
+ },
+ "kloofendal_misty_morning_puresky": {
+  "az": 210.6,
+  "el": 45.7,
+  "sharp": 0.95
+ },
+ "kloofendal_overcast_puresky": {
+  "az": 218.9,
+  "el": 24.0,
+  "sharp": 0.96
+ },
+ "overcast_soil_puresky": {
+  "az": 181.6,
+  "el": 44.9,
+  "sharp": 0.69
+ },
+ "qwantani_dawn_puresky": {
+  "az": 216.4,
+  "el": 12.0,
+  "sharp": 0.96
+ },
+ "qwantani_dusk_2_puresky": {
+  "az": 215.4,
+  "el": 16.3,
+  "sharp": 0.95
+ },
+ "qwantani_morning_puresky": {
+  "az": 215.9,
+  "el": 11.5,
+  "sharp": 0.96
+ },
+ "qwantani_night_puresky": {
+  "az": 220.6,
+  "el": 7.8,
+  "sharp": 0.89
+ },
+ "qwantani_sunset_puresky": {
+  "az": 218.4,
+  "el": 9.5,
+  "sharp": 0.94
+ }
+}
