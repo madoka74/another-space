@@ -5,12 +5,6 @@
 name: visionOS TestFlight
 on:
   workflow_dispatch:
-    inputs:
-      runner:
-        description: '빌드할 맥 (macos-26 자리가 계속 없으면 macos-15-intel)'
-        type: choice
-        options: [macos-26, macos-15-intel]
-        default: macos-26
   push:
     branches: [main]
     paths: ['ios/**', 'tools/**', 'version.json', '.github/workflows/ios.yml', '!ios/Spec/**', '!tools/check/**']
@@ -22,9 +16,10 @@ jobs:
     with: { warnings: false }
   vision:
     needs: checks
-    # 0.5.92: Apple 칩 맥(macos-26) 자리가 없어 5번 연속 취소된 적이 있어, 직접 돌릴 때 인텔 맥을 고를 수 있게 함
-    runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: ${{ inputs.runner == 'macos-15-intel' && 100 || 60 }}      # 인텔 맥은 그림 재료 만들기·컴파일이 두세 배 느림
+    # 비전프로 앱은 Apple 칩 맥에서만 빌드됨 — 0.5.92 에 인텔 맥(macos-15-intel)으로 우회해 보았으나 Xcode 가 비전프로 빌드 대상을
+    # 찾지 못함 ('Supported platforms for the buildables in the current scheme is empty'). 자리가 없으면 기다렸다 다시 돌림
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
