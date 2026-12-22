@@ -1,0 +1,242 @@
+{
+ "ios/AnotherSpace/Align.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/AmbientSound.swift": {
+  "as!": 0,
+  "force_unwrap": 1,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/AnotherSpaceShared.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/App.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Blanky.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Cafe.swift": {
+  "as!": 0,
+  "force_unwrap": 1,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Campfire.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/CloudBackup.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Common.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Creek.swift": {
+  "as!": 0,
+  "force_unwrap": 3,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Docent.swift": {
+  "as!": 0,
+  "force_unwrap": 1,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/EditModel.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/ExploreSession.swift": {
+  "as!": 0,
+  "force_unwrap": 11,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Gulls.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/HomeCat.swift": {
+  "as!": 0,
+  "force_unwrap": 4,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/HomeDog.swift": {
+  "as!": 0,
+  "force_unwrap": 4,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/HomeView.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Jellyfish.swift": {
+  "as!": 0,
+  "force_unwrap": 1,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Layout.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/MapEditView.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/MeshStore.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/MusicRoom.swift": {
+  "as!": 0,
+  "force_unwrap": 5,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Neon.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/PGLibrary.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/PlaceIcon.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/RoomSegment.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/RoomWorld.swift": {
+  "as!": 0,
+  "force_unwrap": 1,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/ScanIntro.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/ScanSession.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Scenery.swift": {
+  "as!": 0,
+  "force_unwrap": 2,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/ShapeInspector.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/ShareExport.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/SingingBowl.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/SpaceModel.swift": {
+  "as!": 0,
+  "force_unwrap": 1,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Stars.swift": {
+  "as!": 0,
+  "force_unwrap": 1,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/ThemePicker.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Voxels.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/WaterSound.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/WorldGeo.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ },
+ "ios/AnotherSpace/Worlds.swift": {
+  "as!": 0,
+  "force_unwrap": 0,
+  "try!": 0,
+  "uniqueKeysWithValues": 0
+ }
+}

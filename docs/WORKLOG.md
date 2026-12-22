@@ -29,9 +29,21 @@
 어나더 팸처럼 여러 검사를 두고, 실패하면 TestFlight 빌드를 하지 않게 합니다.
 아래 표는 만들어 가면서 채웁니다.
 
-| 검사 | 무엇을 보나 | 어디서 | 상태 |
+돌리는 곳: `.github/workflows/checks.yml`. `ios.yml`(TestFlight)이 먼저 이 검사를 부르고, 정적·앱 로직 검사가 통과해야 빌드합니다.
+매일 한국 시간 03:00 에는 새 무작위 seed 로 5배 더 많이 돌려 새 경우를 찾습니다. Actions 탭에서 '자동 검사' → Run workflow 로 손으로도 돌립니다.
+
+| 검사 | 무엇을 보나 | 파일 | 실패하면 |
 | --- | --- | --- | --- |
-| (준비 중) | | | |
+| 정적 검사 | ① 사전을 글자 그대로 쓴 곳에 같은 키가 두 번(실행하면 그 줄에서 크래시) ② 강제 꺼내기(`!`)·`try!`·`as!`·`uniqueKeysWithValues` 가 파일별 기준보다 늘었는지 ③ 저장소의 JSON 이 다 읽히는지 ④ 엠비언트 소리 목록 × 장소·시간 표(정보용) | `tools/check/scan.py`, 기준 `tools/check/scan_baseline.json` | 빌드 안 함 |
+| 앱 로직 검사 | 앱 파일을 **그대로** 컴파일해(`ios/Spec/app_files.txt`) 무작위 집 수백 채로: 방 편집(만들기·합치기·나누기·문으로·지우기·끌기·옮기기·자동 정리) 뒤 공간이 망가지지 않는지, 자동 정리가 사각형을 뒤집지 않는지·한 번에 끝나는지, 탐험 배치(벽 방향·문·방 칸), 스캔 격자에서 방 사각형 제안, 가장 큰 직사각형 찾기, 벽 맞추기(앱 Align·어나더 팸 ASAlign 이 틀린 자리를 맞았다고 하지 않는지), 그물 모으기(MeshStore) 장부, 어나더 팸 공유 형식이 앱과 같게 읽히는지, 예전 저장 형식 읽기, 세계 표, 가상 집 그물 → 스캔 → 방 둘 + 문 하나 | `ios/Spec/` (`sh ios/Spec/prepare.sh && swift test --package-path ios/Spec`) | 빌드 안 함 |
+| 컴파일 경고 | 앱 전체를 비전프로 시뮬레이터용으로 컴파일(동시성 검사 `complete`)해 모든 경고를 (파일, 내용)별로 모으고 기준과 비교 | `tools/check/warnings.py`, 기준 `tools/check/warn_baseline.json` | 알림만 (빌드는 함) |
+| 그림·소리 이름 | 빌드 때 재료를 만든 뒤, 코드가 이름으로 부르는 그림(tex·sky)·소리(sfx)·모델이 앱에 다 담기는지 (못 찾으면 앱은 조용히 그것만 빠뜨림) | `tools/check/res_check.py` (ios.yml 빌드 안에서) | 빌드 안 함 |
+
+검사 규칙
+- 검사가 찾은 것은 **원인을 확인한 뒤에만** 고칩니다. 확인 못 한 것은 아래 '남은 일'에 적습니다.
+- 위험 표현이 늘어 정적 검사가 실패하면, 새로 쓴 곳이 안전한지 보고 괜찮을 때만 `python3 tools/check/scan.py --update` 로 기준을 올립니다.
+- 앱 로직 검사에 넣을 파일은 Foundation·simd·CoreGraphics 만 써야 합니다. 그래서 0.5.88 에서 `Common.swift` 의 화면과 상관없는 자료형(그물 분류 `MeshClass`, 그물 복사본 `MeshCopy`, 좌표 맞춤 `Fit`, 같은 seed 난수 `SeededRNG`, `SIMD3.xz`)을 내용 그대로 `CoreTypes.swift` 로 옮겼습니다. 비전프로 그물에서 만드는 `MeshCopy.init(MeshAnchor)` 과 `Fit.transform` 은 `Common.swift` 의 extension 에 남았습니다.
+- 무작위 검사가 실패하면 메시지에 seed 가 적힙니다. Run workflow 에서 그 seed 와 rounds=1 로 다시 돌리면 같은 경우를 봅니다.
 
 ## 남은 일 (확인 안 된 것·다음에 볼 것)
 
@@ -45,4 +57,5 @@
 
 - 요청 (형선, 12/22): 어나더 팸처럼 다양한 검증 도구를 두고 백그라운드로 검사를 돌려, 드러나지 않은 잠재 오류를 찾아 사이드이펙트 없이 고치기. 변경 기록 문서를 저장소에 두고 매번 갱신.
 - 이 문서(`docs/WORKLOG.md`)를 만들었습니다.
-- 진행하면서 아래에 이어 적습니다.
+- 검사 도구 일체를 만들었습니다 (위 '자동 검사' 표). 앱 동작은 바꾸지 않았고, `Common.swift` 일부를 `CoreTypes.swift` 로 그대로 옮기기만 했습니다.
+- 첫 검사 결과와 고친 것은 아래에 이어 적습니다.

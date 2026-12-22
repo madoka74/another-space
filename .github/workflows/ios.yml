@@ -7,10 +7,14 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['ios/**', 'tools/**', 'version.json', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'tools/**', 'version.json', '.github/workflows/ios.yml', '!ios/Spec/**', '!tools/check/**']
 concurrency: { group: ios, cancel-in-progress: true }
 jobs:
+  # 0.5.88 자동 검사 (.github/workflows/checks.yml): 정적 검사·앱 로직 검사가 통과해야 아래 빌드를 함
+  checks:
+    uses: ./.github/workflows/checks.yml
   vision:
+    needs: checks
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -55,6 +59,9 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" tools/make_assets.py
           echo "tex: $(ls ios/AnotherSpace/Resources/tex | wc -l)개, sky: $(ls ios/AnotherSpace/Resources/sky | wc -l)개"
           du -sh ios/AnotherSpace/Resources/*
+      # 0.5.88: 코드가 이름으로 부르는 그림·소리가 앱에 다 담기는지 (없으면 앱은 멈추지 않고 그것만 조용히 빠짐 → 여기서 잡음)
+      - name: 코드가 부르는 그림·소리 이름이 다 있는지 (tools/check/res_check.py)
+        run: python3 tools/check/res_check.py
       - name: XcodeGen으로 프로젝트 만들기
         run: |
           brew install xcodegen

@@ -1,0 +1,104 @@
+# 어나더 스페이스 자동 검사 (0.5.88~) — 자세한 설명: docs/WORKLOG.md '자동 검사'
+#  - static   : 정적 검사 (겹친 사전 키 = 실행 중 크래시, 위험 표현 증가, JSON, 소리 표)      tools/check/scan.py
+#  - spec     : 앱 로직을 앱 파일 그대로 컴파일해 무작위 집·편집·그물로 검사                  ios/Spec
+#  - warnings : 앱 전체를 비전프로 시뮬레이터용으로 컴파일해 모든 경고(동시성 포함)를 모아 기준과 비교   tools/check/warnings.py
+#  - assets   : (손으로 돌릴 때만) 그림·소리 재료를 만들어 코드가 부르는 이름이 다 있는지        tools/check/res_check.py
+# ios.yml(TestFlight)은 static·spec·warnings 가 통과해야 빌드함. 매일 새벽엔 새 무작위 seed 로 더 많이 돌려 새 경우를 찾음
+name: 자동 검사
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      seed: { description: '무작위 seed (비우면 기본 묶음)', required: false, default: '' }
+      rounds: { description: '경우 수 (기본 300)', required: false, default: '' }
+      assets: { description: '그림·소리 이름 검사도 (재료 만들기 13분)', type: boolean, default: false }
+  schedule:
+    - cron: '0 18 * * *'          # 매일 한국 시간 03:00
+  push:
+    branches: [main]
+    paths: ['ios/Spec/**', 'tools/check/**', '.github/workflows/checks.yml']
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: 정적 검사
+        run: python3 tools/check/scan.py 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; test ${PIPESTATUS[0]} -eq 0
+
+  spec:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - name: 앱 파일 넣기
+        run: sh ios/Spec/prepare.sh
+      - name: 앱 로직 검사 (무작위 집·편집·벽 맞추기·그물)
+        env:
+          AS_FUZZ_SEED: ${{ inputs.seed || (github.event_name == 'schedule' && github.run_id) || '' }}
+          AS_FUZZ_ROUNDS: ${{ inputs.rounds || (github.event_name == 'schedule' && '1500') || '' }}
+        run: |
+          set -o pipefail
+          echo "seed=${AS_FUZZ_SEED:-기본} rounds=${AS_FUZZ_ROUNDS:-300}"
+          swift test --package-path ios/Spec 2>&1 | tee spec.log
+      - name: 결과 요약
+        if: always()
+        run: |
+          {
+            echo '### 앱 로직 검사'
+            echo '```'
+            grep -E "^\[|error:|failed|passed|Executed|Test Suite '.*' (passed|failed)" spec.log | grep -v "^Test Case '.*' passed" | tail -80 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # 경고 검사는 늘어난 경고를 알려 주지만 TestFlight 를 막지는 않음 (시뮬레이터 도구 내려받기 같은 바깥 사정으로 빌드가 멈추지 않게)
+  warnings:
+    runs-on: macos-26
+    timeout-minutes: 50
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - name: 비전프로(visionOS) 빌드 도구 확인
+        run: |
+          if xcodebuild -showsdks | grep -q xrsimulator; then echo "visionOS 시뮬레이터 SDK 있음"; else xcodebuild -downloadPlatform visionOS; fi
+      - name: XcodeGen으로 프로젝트 만들기
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+      - name: 앱 전체 컴파일 (시뮬레이터, 서명 없이, 동시성 검사 완전)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/AnotherSpace.xcodeproj -scheme AnotherSpace -configuration Debug \
+            -destination 'generic/platform=visionOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" build \
+            CODE_SIGNING_ALLOWED=NO SWIFT_STRICT_CONCURRENCY=complete COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | tail -40
+      - name: 경고 모아 기준과 비교
+        if: always()
+        run: python3 tools/check/warnings.py build.log --summary "$GITHUB_STEP_SUMMARY" --out warnings.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: warnings, path: 'warnings.txt*', if-no-files-found: ignore }
+
+  assets:
+    if: ${{ inputs.assets }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: 실사 재료 캐시 (ios.yml 과 같은 캐시)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/another-space
+          key: ph-assets-${{ hashFiles('tools/fetch_env.py') }}
+          restore-keys: ph-assets-
+      - name: 그림 재료 만들기
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy pillow
+          rm -rf ios/AnotherSpace/Resources/tex ios/AnotherSpace/Resources/sky
+          "$RUNNER_TEMP/venv/bin/python" tools/make_assets.py > make_assets.log 2>&1 || { tail -40 make_assets.log; exit 1; }
+      - name: 코드가 부르는 그림·소리 이름이 다 있는지
+        run: python3 tools/check/res_check.py 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; test ${PIPESTATUS[0]} -eq 0

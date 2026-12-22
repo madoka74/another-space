@@ -1,0 +1,9 @@
+# 검사에 그대로 넣는 앱 파일 (Foundation·simd·CoreGraphics 만 쓰는 것). 한 줄에 하나, ios/AnotherSpace/ 기준
+CoreTypes.swift
+SpaceModel.swift
+Layout.swift
+Worlds.swift
+Align.swift
+AnotherSpaceShared.swift
+MeshStore.swift
+RoomSegment.swift
