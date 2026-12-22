@@ -356,7 +356,19 @@ def sky_light(img):
     amb = (lin.mean(axis=1) * w[:, None]).sum(axis=0) / w.sum()
     hor = lin[el < 6].mean(axis=(0, 1))
     enc = lambda v: [round(float(x), 4) for x in np.clip(v, 0, 1) ** (1 / 2.2)]
-    return dict(amb=enc(amb), hor=enc(hor))
+    out = dict(amb=enc(amb), hor=enc(hor))
+    # 햇빛 빛깔: 해 둘레(4~20°)에서 하얗게 날아가지 않은 곳의 평균 (사진의 해 자체는 하얗게 날아가 빛깔이 없음)
+    az, sel, R = sun_of(img)
+    if az is not None and R >= 0.55:
+        W = img.shape[1]
+        azs = (np.arange(W) + 0.5) / W * 360
+        a1, a2 = np.radians(el)[:, None], math.radians(sel)
+        cosd = np.sin(a1) * math.sin(a2) + np.cos(a1) * math.cos(a2) * np.cos(np.radians(azs - az))[None, :]
+        ang = np.degrees(np.arccos(np.clip(cosd, -1, 1)))
+        m = (ang > 4) & (ang < 20) & (_lum(img) < 240)
+        if m.sum() > 50:
+            out['sun'] = enc(lin[m].mean(axis=0))
+    return out
 
 
 def sun_of(a):

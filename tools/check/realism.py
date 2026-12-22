@@ -293,7 +293,11 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0, room_r=4.0):
     lt = sky_light(sky_name)
     if lt:
         a = np.array(lt['amb'])
-        tint = a / max(a.mean(), 1e-3) * tint.mean()
+        c = a / max(a.mean(), 1e-3)
+        if time != 'night' and 'sun' in lt:
+            sn = np.array(lt['sun'])
+            c = (c + sn / max(sn.mean(), 1e-3)) / 2
+        tint = c * tint.mean()
     eye = 1.6
     yaw = math.radians(yaw_deg)
     f = (W / 2) / math.tan(math.radians(hfov / 2))

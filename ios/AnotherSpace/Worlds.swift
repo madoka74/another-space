@@ -171,12 +171,17 @@ enum Worlds {
     /// 바깥 장소의 빛: 밝기는 시간·날씨대로(timeTint × weatherDim — 밤에도 바닥이 보이게 정한 값), 빛깔은 그 방 하늘 그림이 실제로 띤 빛깔.
     /// 0.5.89 까지는 빛깔도 손으로 정해(해질녘 [1.06, 0.62, 0.40]), 실사 하늘은 옅은 파랑에 노을이 한쪽만 물들었는데
     /// 땅·울타리·가구는 온통 짙은 주황으로 칠해져 하늘과 따로 놀았음 (docs/realism 미리보기)
+    /// 빛깔 = 하늘빛(amb) 반 + 햇빛(sun: 해 둘레 하늘 빛깔) 반 — 해가 또렷한 낮·노을이면 해질녘 금빛이 남고, 밤·흐린 날은 하늘빛만
     static func outdoorTint(_ base: SIMD3<Float>, time: String, weather: String) -> SIMD3<Float> {
         guard let a = skyLight(time, weather: weather, "amb") else { return base }
-        let m = (a.x + a.y + a.z) / 3
-        guard m > 0.002 else { return base }
+        func unit(_ v: SIMD3<Float>) -> SIMD3<Float>? {
+            let m = (v.x + v.y + v.z) / 3
+            return m > 0.002 ? v / m : nil
+        }
+        guard var c = unit(a) else { return base }
+        if time != "night", let s = skyLight(time, weather: weather, "sun"), let su = unit(s) { c = (c + su) / 2 }
         let level = (base.x + base.y + base.z) / 3
-        return a / m * level
+        return c * level
     }
 
     /// 먼 풍경이 물드는 지평선 빛 (하늘 그림의 지평선 색과 맞춤). 비·눈·흐림이면 잿빛으로.
