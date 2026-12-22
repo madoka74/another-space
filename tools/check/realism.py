@@ -79,13 +79,15 @@ def check_budget(b, update=False):
         json.dump({'total': b['total'], 'per': b['per']}, open(BASELINE, 'w'), indent=1, sort_keys=True)
         msgs.append(f'  기준값 저장: {BASELINE}')
     else:
-        lim = base['total'] * GROW_LIMIT
-        if b['total'] > lim:
+        # 막는 기준은 tex·sky 합 (명화 art 는 받아지는 수가 그때그때 달라 — 위키미디어가 막기도 함 — 알림만)
+        gate = lambda d: d.get('tex', 0) + d.get('sky', 0)
+        lim = gate(base['per']) * GROW_LIMIT
+        if gate(b['per']) > lim:
             ok = False
-            msgs.append(f"  ✗ 기준 {mb(base['total'])} 보다 5% 넘게 늘어남 ({mb(b['total'])}). 늘린 그림이 꼭 필요하면 "
+            msgs.append(f"  ✗ tex·sky 가 기준 {mb(gate(base['per']))} 보다 5% 넘게 늘어남 ({mb(gate(b['per']))}). 늘린 그림이 꼭 필요하면 "
                         f'python3 tools/check/realism.py --update-budget 로 기준을 올리고 WORKLOG 에 까닭을 적기')
         else:
-            msgs.append(f"  기준 {mb(base['total'])} 안 (한도 {mb(lim)})")
+            msgs.append(f"  tex·sky {mb(gate(b['per']))}: 기준 {mb(gate(base['per']))} 안 (한도 {mb(lim)})")
     msgs.append('  큰 그림: ' + ', '.join(f'{n} {w}×{h}' for n, w, h, _ in b['big'][:6]))
     return ok, msgs
 
