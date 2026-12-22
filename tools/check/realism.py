@@ -362,6 +362,8 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0, room_r=4.0):
         lod_b = np.log2(np.maximum(1e-6, pix * radius / (2 * math.pi * radius / reps / bt.levels[0].shape[1])))
         bc, ba = bt.sample(az[mb] / 360 * reps, vb[mb], np.full(mb.sum(), lod_b), wrap_v=False)
         k = hz * 1.2 if layer == 0 else (np.minimum(tint * 0.62 + hz * 0.45, hz) if layer == 1 else tint)
+        if layer == 2 and asp.get(name, 4) == 0 and time == 'night':
+            k = np.minimum(k * 0.6, hz * 2)
         a = (ba >= 0.5).astype(float)[:, None]
         # 띠보다 가까운 땅이면 땅이 앞 (가까운 땅은 80m 안)
         cur = col[mb]

@@ -1834,7 +1834,10 @@ final class RoomWorld {
                 switch b.layer {
                 case 0: k = haze * 1.2
                 case 1: k = simd_min(fog ? tint * 0.35 + haze * 0.75 : tint * 0.62 + haze * 0.45, haze)
-                default: k = fog ? tint * 0.7 + haze * 0.3 : tint
+                default:
+                    k = fog ? tint * 0.7 + haze * 0.3 : tint
+                    // 실사 숲 띠(낮에 찍은 사진)는 밤엔 거의 실루엣으로: 밤하늘보다 조금 밝은 정도 (바닥은 안전하게 밝은 그대로)
+                    if b.aspect == 0 && room.time == "night" { k = simd_min(k * 0.6, haze * 2) }
                 }
                 // 0.5.90: 멀리 있는 능선(가운데 띠)은 그 뒤 지평선 하늘보다 밝지 않게 — 스스로 빛나지 않는 산이 밤하늘보다 밝게 떠 보였음.
                 // (낮엔 지평선이 밝아 거의 그대로, 밤·해질녘 반대쪽은 하늘보다 어두운 실루엣)

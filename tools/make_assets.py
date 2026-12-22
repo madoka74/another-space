@@ -621,8 +621,18 @@ def photo_treeline(name, fallback):
     green = np.clip((a[..., 1] - np.maximum(a[..., 0], a[..., 2]) - 0.01) / 0.04, 0, 1)
     skyness = np.clip(bright * np.clip(hue_ok, 0, 1) * (1 - green), 0, 1)
     # 하늘 판정을 1칸 넓혀 잎 가장자리의 하늘빛 테를 지움, 지평선 아래(땅)는 다 보임
+    soft = skyness
     skyness = np.asarray(Image.fromarray((skyness * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))).astype(np.float32) / 255
     alpha = 1 - skyness
+    # 남긴 잎 사이에 하늘빛이 반쯤 섞인 점(밤엔 검은 하늘 앞에 밝은 티끌로 보였음): 둘레 잎·줄기 빛깔로 덮음
+    keep = (1 - soft)[..., None]
+    rgb_k = Image.fromarray(np.clip(a * keep * 255, 0, 255).astype(np.uint8))
+    w_k = Image.fromarray(np.clip(keep[..., 0] * 255, 0, 255).astype(np.uint8))
+    fill = np.asarray(rgb_k.filter(ImageFilter.BoxBlur(6))).astype(np.float32) / 255
+    wf = np.asarray(w_k.filter(ImageFilter.BoxBlur(6))).astype(np.float32)[..., None] / 255
+    fill = fill / np.maximum(wf, 1e-3)
+    mix = np.clip(soft * 2.5, 0, 1)[..., None]
+    a = a * (1 - mix) + np.minimum(fill, a) * mix
     alpha[el < 0] = 1
     save_png(name, a * 255, alpha)
     # 직접 그린 나무 띠는 앱이 더 부르지 않음 → 앱에 담지 않음 (담기는 그림 메모리를 늘리지 않게 — 성능 예산 검사)
