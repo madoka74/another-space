@@ -5,6 +5,12 @@
 name: visionOS TestFlight
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: '빌드할 맥 (macos-26 자리가 계속 없으면 macos-15-intel)'
+        type: choice
+        options: [macos-26, macos-15-intel]
+        default: macos-26
   push:
     branches: [main]
     paths: ['ios/**', 'tools/**', 'version.json', '.github/workflows/ios.yml', '!ios/Spec/**', '!tools/check/**']
@@ -16,7 +22,8 @@ jobs:
     with: { warnings: false }
   vision:
     needs: checks
-    runs-on: macos-26
+    # 0.5.92: Apple 칩 맥(macos-26) 자리가 없어 5번 연속 취소된 적이 있어, 직접 돌릴 때 인텔 맥을 고를 수 있게 함
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
