@@ -57,12 +57,18 @@ def main():
         lines.append('\n✗ 빌드가 끝나지 않음 (BUILD SUCCEEDED 없음)')
     if grew:
         lines.append(f'\n✗ 기준보다 늘어난 경고 {len(grew)}가지'); lines += grew[:60]
+    lines.append('\n모든 경고 (개수  파일: 내용  @ 줄):')
+    for k in sorted(seen): lines.append(f'{seen[k]:4d}  {k}  @ {", ".join(full[k][:8])}')
     report = '\n'.join(lines)
     print(report)
     with open(out or os.devnull, 'w', encoding='utf-8') as f:
         for k in sorted(seen): f.write(f'{seen[k]:4d}  {k}  @ {", ".join(full[k][:8])}\n')
     if summary:
         with open(summary, 'a', encoding='utf-8') as f: f.write(report + '\n')
+    if base is None:
+        print('\n--- 기준값 후보 (tools/check/warn_baseline.json 으로 저장하면 됨) ---')
+        print(json.dumps(dict(sorted(seen.items())), ensure_ascii=False, indent=1))
+        print('--- 끝 ---')
     if update or base is None:
         json.dump(dict(sorted(seen.items())), open(BASE if update else (out or 'warnings') + '.baseline.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     if errors or not succeeded or grew:
