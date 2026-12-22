@@ -1637,6 +1637,12 @@ def photo_foliage():
     if os.path.exists(lp):
         leaves = _sprites(Image.open(lp), lambda m, ar, asp: m[1] > m[2] * 1.1 and m[1] > 40)
         print('  실사 잎 판: 넓은잎', len(leaves), '장 오림', flush=True)
+        if leaves:
+            # 이 사진의 잎은 누렇게 바랜 잎이 많아(열대 나무) 모아 놓으면 가을 나무처럼 보임 → 잎들의 평균 빛깔만 예전 잎 판의 초록에 맞춤
+            # (잎마다·잎 안의 빛깔 차이는 그대로). 그늘을 얹은 뒤 평균이 예전 그림(70,101,40)과 비슷하게
+            tot = sum((c * a[..., None]).sum((0, 1)) for c, a, _, _ in leaves); n = sum(a.sum() for _, a, _, _ in leaves)
+            gain = np.array([95, 136, 54.0]) / np.maximum(tot / n, 1)
+            leaves = [(np.clip(c * gain, 0, 255), a, ax, ct) for c, a, ax, ct in leaves]
         if len(leaves) >= 3:
             W = 512
             r = rng(2111)
