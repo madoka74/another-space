@@ -6,6 +6,11 @@ import XCTest
 /// 탐험용 배치(Layout: 5cm 칸, 벽, 문)를 무작위 집에서 만들어 보고, 벽·문이 말이 되는지 봄
 final class LayoutTests: XCTestCase {
 
+    /// 실패했을 때 그 집을 그대로 다시 볼 수 있게 사각형 목록을 글로
+    static func dump(_ d: SpaceData) -> String {
+        d.shapes.map { "[\($0.id) 방\($0.room) \($0.u0),\($0.v0)~\($0.u1),\($0.v1)]" }.joined(separator: " ")
+    }
+
     static func cell(_ L: Layout, _ p: SIMD2<Float>) -> Int? {
         let u = Int(((p.x - L.u0) / Layout.res).rounded(.down)), v = Int(((p.y - L.v0) / Layout.res).rounded(.down))
         guard u >= 0, v >= 0, u < L.W, v < L.H else { return nil }
@@ -47,7 +52,9 @@ final class LayoutTests: XCTestCase {
             let c = s.center
             guard d.shapeAt(c)?.id == s.id else { continue }
             if let i = cell(L, c), !(L.walk[i] == 1 && Int(L.owner[i]) == s.room) {
-                out.append("방 \(s.room) 사각형 \(s.id) 가운데가 그 방의 걸을 수 있는 칸이 아님 \(ctx)")
+                out.append("방 \(s.room) 사각형 \(s.id) 가운데가 그 방의 걸을 수 있는 칸이 아님 (칸 walk \(L.walk[i]) owner \(L.owner[i]), 배치 \(L.W)×\(L.H) 원점 \(L.u0),\(L.v0)) \(ctx)\n  사각형들: \(dump(d))")
+            } else if cell(L, c) == nil {
+                out.append("방 \(s.room) 사각형 \(s.id) 가운데가 배치 밖 (배치 \(L.W)×\(L.H) 원점 \(L.u0),\(L.v0)) \(ctx)\n  사각형들: \(dump(d))")
             }
         }
         return out
@@ -72,7 +79,7 @@ final class LayoutTests: XCTestCase {
         var d = Gen.empty()
         let a = d.addShape(SIMD2<Float>(0, 0), SIMD2<Float>(4, 3))!
         let b = d.addShape(SIMD2<Float>(4, 0), SIMD2<Float>(7, 3))!
-        d.addShape(SIMD2<Float>(3.9, 1), SIMD2<Float>(4.1, 1.9), door: true)
+        XCTAssertNotNil(d.addShape(SIMD2<Float>(3.85, 1), SIMD2<Float>(4.15, 1.9), door: true), "문 사각형을 못 만듦")
         d.tidy(full: true)
         let ra = d.shapes.first { $0.id == a }!.room, rb = d.shapes.first { $0.id == b }!.room
         let L = Layout(d)

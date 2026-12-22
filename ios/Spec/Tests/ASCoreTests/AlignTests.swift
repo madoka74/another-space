@@ -77,6 +77,17 @@ final class AlignTests: XCTestCase {
         return max(e, abs(f.y - c.truth.y))
     }
 
+    /// 그 맞춤으로 지금 점들을 평면에 옮겼을 때 벽 12cm 안에 드는 비율 (Align 의 inliers 와 같은 기준)
+    static func inliers(_ c: Case, _ f: Fit, _ M: Align.Map) -> Float {
+        var k = 0
+        for p in c.pts {
+            let s = f.toSaved(SIMD3<Float>(p.x, 0, p.y))
+            let q = c.d.rec.plane(s.x, s.z)
+            if M.d(q) < 0.12 { k += 1 }
+        }
+        return Float(k) / Float(max(1, c.pts.count))
+    }
+
     static func shared(_ d: SpaceData) -> ASShare.Space {
         let r = d.rec
         return ASShare.Space(v: 1, id: r.id, name: r.name, at: r.at, cell: r.cell, angle: r.angle, ox: r.ox, oz: r.oz, w: r.w, h: r.h,
@@ -86,7 +97,7 @@ final class AlignTests: XCTestCase {
     func runAlign(onlyRoom: Bool) {
         var appOK = 0, sharedOK = 0, total = 0
         var wrong: [String] = []
-        let rounds = max(8, Gen.rounds / 15)
+        let rounds = max(8, Gen.rounds / (onlyRoom ? 5 : 15))
         for round in 0..<rounds {
             let seed = Gen.baseSeed &+ UInt64(round)
             var g = SeededRNG(seed: seed)
@@ -98,7 +109,11 @@ final class AlignTests: XCTestCase {
             var L = Align.Live(); L.pts = c.pts; L.dir = c.dir; L.floorY = c.floorY
             if let r = Align.solve(M, L, liveFloorFallback: 0) {
                 let e = Self.error(c, r.fit)
-                if e > 0.15 { wrong.append("앱 Align: 틀린 자리를 맞았다고 함 (\(Int(e * 100))cm 어긋남, 맞은 점 \(Int(r.inliers * 100))%) \(seedNote(seed))") } else { appOK += 1 }
+                if e > 0.15 {
+                    // 원인 보기: 찾은 자리와 실제 자리의 회전 차이, 실제 자리에서 벽 12cm 안 점 비율
+                    let rotDiff = atan2(r.fit.s * c.truth.c - r.fit.c * c.truth.s, r.fit.c * c.truth.c + r.fit.s * c.truth.s) * 180 / .pi
+                    wrong.append("앱 Align: 틀린 자리를 맞았다고 함 (\(Int(e * 100))cm 어긋남, 회전 차이 \(Int(rotDiff.rounded()))°, 맞은 점 \(Int(r.inliers * 100))%, 실제 자리의 맞은 점 \(Int(Self.inliers(c, c.truth, M) * 100))%) \(seedNote(seed))")
+                } else { appOK += 1 }
             }
             // 어나더 팸과 나누는 쪽 (같은 방법이어야 함)
             guard let SM = ASAlign.map(Self.shared(c.d), kind: c.d.kind) else { XCTFail("ASAlign 지도를 못 만듦"); continue }
@@ -106,7 +121,10 @@ final class AlignTests: XCTestCase {
             if let r = ASAlign.solve(SM, SL, liveFloorFallback: 0) {
                 let f = Fit(c: r.fit.c, s: r.fit.s, t: r.fit.t, y: r.fit.y)
                 let e = Self.error(c, f)
-                if e > 0.15 { wrong.append("ASAlign: 틀린 자리를 맞았다고 함 (\(Int(e * 100))cm 어긋남) \(seedNote(seed))") } else { sharedOK += 1 }
+                if e > 0.15 {
+                    let rotDiff = atan2(f.s * c.truth.c - f.c * c.truth.s, f.c * c.truth.c + f.s * c.truth.s) * 180 / .pi
+                    wrong.append("ASAlign: 틀린 자리를 맞았다고 함 (\(Int(e * 100))cm 어긋남, 회전 차이 \(Int(rotDiff.rounded()))°, 맞은 점 \(Int(r.inliers * 100))%) \(seedNote(seed))")
+                } else { sharedOK += 1 }
             }
         }
         print("[Align] \(onlyRoom ? "방 하나만 둘러봄" : "집 전체 둘러봄"): 경우 \(total) — 앱 Align 맞춤 \(appOK), ASAlign 맞춤 \(sharedOK)")

@@ -102,8 +102,11 @@ final class SpaceModelTests: XCTestCase {
             failures += Self.shapesSane(d, "만든 직후 " + seedNote(seed))
             d.tidy(full: false)
             failures += Self.shapesSane(d, "tidy(full: false) " + seedNote(seed))
+            let before = d
             d.tidy(full: true)
-            failures += Self.shapesSane(d, "tidy(full: true) " + seedNote(seed))
+            let bad = Self.shapesSane(d, "tidy(full: true) " + seedNote(seed))
+            if !bad.isEmpty && failures.isEmpty { failures.append("  정리 전: \(LayoutTests.dump(before))\n  정리 뒤: \(LayoutTests.dump(d))") }
+            failures += bad
             if failures.count > 20 { break }
         }
         XCTAssert(failures.isEmpty, failures.prefix(20).joined(separator: "\n"))
@@ -116,14 +119,18 @@ final class SpaceModelTests: XCTestCase {
         for round in 0..<Gen.rounds {
             let seed = Gen.baseSeed &+ UInt64(round)
             var g = SeededRNG(seed: seed)
-            var d = Gen.house(&g)
+            let d0 = Gen.house(&g)
+            var d = d0
             d.tidy(full: false)
             var t = d
             t.tidy(full: false)
             for a in d.shapes {
                 guard let b = t.shapes.first(where: { $0.id == a.id }) else { continue }
                 let m = max(abs(a.u0 - b.u0), abs(a.u1 - b.u1), abs(a.v0 - b.v0), abs(a.v1 - b.v1))
-                if m > 0.025 { failures.append("정리 두 번째에 사각형 \(a.id) 가 \(Int(m * 100))cm 더 바뀜 \(seedNote(seed))") }
+                if m > 0.025 {
+                    failures.append("정리 두 번째에 사각형 \(a.id)(\(a.isDoor ? "문" : "방 \(a.room)")) 가 \(Int(m * 100))cm 더 바뀜 \(seedNote(seed))"
+                                    + (failures.isEmpty ? "\n  처음: \(LayoutTests.dump(d0))\n  한 번: \(LayoutTests.dump(d))\n  두 번: \(LayoutTests.dump(t))" : ""))
+                }
             }
             if failures.count > 20 { break }
         }
@@ -158,7 +165,7 @@ final class SpaceModelTests: XCTestCase {
             var g = SeededRNG(seed: seed)
             var d = Gen.house(&g)
             Gen.rasterize(&d)
-            d.proposeShapes(keepRooms: Bool.random(using: &g))
+            d.proposeShapes(keepRooms: true)            // 앱은 늘 true 로 부름 (false 는 쓰는 곳이 없음 — WORKLOG 남은 일)
             let ctx = seedNote(seed)
             let maxU = Float(d.w) * d.rec.cell + 1e-3, maxV = Float(d.h) * d.rec.cell + 1e-3
             for s in d.shapes {
