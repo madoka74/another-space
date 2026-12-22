@@ -567,6 +567,16 @@ def photo_band(name):
         a = np.asarray(Image.open(os.path.join(OUT, 'tex', src + '_a.png')).convert('L')).astype(np.float32) / 255
         rgb = np.tile(rgb, (1, reps, 1)); a = np.tile(a, (1, reps))
         save_png(name, rgb, a)
+    return ok
+
+
+def drop_tex(*names):
+    """앱이 부르지 않는 그림을 앱에 담지 않음 (앱 크기·성능 예산 합을 늘리지 않게)"""
+    for n in names:
+        for suf in ('', '_a'):
+            fp = os.path.join(OUT, 'tex', n + suf + '.png')
+            if os.path.exists(fp):
+                os.remove(fp)
 
 
 # 숲 가장자리 실사 띠: 사진의 고도 TL_LO~TL_HI 를, 방 가운데에서 TL_R m 떨어진 원기둥에 붙였을 때 각도가 사진과 같게
@@ -3295,16 +3305,15 @@ def main():
             band_trees('near_pines', 131, 'pine'),
             band_trees('near_broad', 141, 'broad', count=110, dark=(22, 38, 20), lit=(86, 120, 56)),
             photo_treeline('photo_pines', 'near_pines'), photo_treeline('photo_broad', 'near_broad'),
-            band_cliffs('mid_cliffs', 151),
+            # mid_cliffs(직접 그린 절벽 띠)는 앱이 부르지 않음 (0.5.92 확인) — 만들지 않음. 계곡 절벽은 입체 암벽(cliff 사진 무늬)
             band_village('mid_village', 161), band_village('mid_village_night', 161, night=True),
             band_city('far_city', 171), band_city('far_city_night', 171, night=True),
             band_islands('far_islands', 181),
-            photo_band('pano_hills'), photo_band('pano_peaks')),
+            # 먼 산 그림(far_mtn·far_peaks)은 실사 풍경 띠를 못 만들었을 때 이어 붙일 재료일 뿐, 앱이 직접 부르지 않음
+            drop_tex(*[src for nm, src in (('pano_hills', 'far_mtn'), ('pano_peaks', 'far_peaks')) if photo_band(nm)])),
         'barriers': lambda: (barrier_camp(), barrier_forest(), barrier_valley(), barrier_sea(), barrier_village(), barrier_city()),
         'trees': lambda: (
-            tree_single('tree_pine', 'pine', 501, (16, 36, 24), (72, 110, 64)),
-            tree_single('tree_broad', 'broad', 502, (24, 44, 20), (110, 148, 64)),
-            tree_single('tree_twisted', 'twisted', 503, (20, 40, 28), (78, 112, 70)),
+            # 한 장짜리 나무 그림(tree_pine·tree_broad·tree_twisted)은 앱이 부르지 않음 (나무는 입체 줄기 + 잎 판 — 0.5.92 확인) — 만들지 않음
             foliage_cards()),
         'floors': lambda: (
             floor_grass(), floor_moss(), floor_pebble(), floor_sand(), floor_roof(), floor_dirt(),

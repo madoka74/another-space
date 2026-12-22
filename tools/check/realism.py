@@ -472,7 +472,7 @@ def main():
             try:
                 names = ['tree_pine', 'tree_broad', 'tree_twisted', 'pine_branch', 'leaf_clump', 'palm_frond',
                          'barrier_camp', 'barrier_forest', 'barrier_valley', 'barrier_sea', 'barrier_village', 'barrier_city',
-                         'photo_pines', 'photo_broad', 'far_city', 'far_city_night', 'far_islands', 'mid_cliffs', 'pano_hills', 'pano_peaks']
+                         'photo_pines', 'photo_broad', 'far_city', 'far_city_night', 'far_islands', 'pano_hills', 'pano_peaks']
                 cells = []
                 for n in names:
                     pth = os.path.join(RES, 'tex', n + '.png'); pa = os.path.join(RES, 'tex', n + '_a.png')
