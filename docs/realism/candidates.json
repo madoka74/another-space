@@ -1,0 +1,540 @@
+{
+ "grass": [
+  {
+   "id": "brown_mud_leaves_01",
+   "w": 1.2999998331069946,
+   "h": 1.2999998331069946,
+   "downloads": 543047
+  },
+  {
+   "id": "forrest_ground_01",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 338171
+  },
+  {
+   "id": "leafy_grass",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 104552
+  },
+  {
+   "id": "grass_path_2",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 83049
+  },
+  {
+   "id": "grassy_cobblestone",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 55335
+  },
+  {
+   "id": "sparse_grass",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 53110
+  },
+  {
+   "id": "grass_path_3",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 41062
+  },
+  {
+   "id": "grass_ground",
+   "w": 2.509999990463257,
+   "h": 2.509999990463257,
+   "downloads": 33595
+  },
+  {
+   "id": "rock_path",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 9414
+  },
+  {
+   "id": "withered_grass",
+   "w": 1.9999996423721313,
+   "h": 1.9999996423721313,
+   "downloads": 9403
+  },
+  {
+   "id": "rock_tile_floor_02",
+   "w": 2.4000000953674316,
+   "h": 2.4000000953674316,
+   "downloads": 4730
+  },
+  {
+   "id": "grass_concrete_pavement",
+   "w": 1.9700000286102295,
+   "h": 1.9700000286102295,
+   "downloads": 3558
+  },
+  {
+   "id": "patterned_concrete_pavers_03",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 3002
+  }
+ ],
+ "sand": [
+  {
+   "id": "sandstone_cracks",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 120860
+  },
+  {
+   "id": "rocky_trail_02",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 111623
+  },
+  {
+   "id": "sand_01",
+   "w": 1.5,
+   "h": 1.5,
+   "downloads": 105591
+  },
+  {
+   "id": "sandstone_blocks_05",
+   "w": 3.0,
+   "h": 3.0,
+   "downloads": 103523
+  },
+  {
+   "id": "gravelly_sand",
+   "w": 2.4800000190734863,
+   "h": 2.4800000190734863,
+   "downloads": 88332
+  },
+  {
+   "id": "red_laterite_soil_stones",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 72228
+  },
+  {
+   "id": "dirty_concrete",
+   "w": 3.0,
+   "h": 3.0,
+   "downloads": 67438
+  },
+  {
+   "id": "sandstone_blocks_08",
+   "w": 3.0,
+   "h": 3.0,
+   "downloads": 62631
+  },
+  {
+   "id": "white_sandstone_blocks_02",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 57067
+  },
+  {
+   "id": "sandy_gravel_02",
+   "w": 2.5299999713897705,
+   "h": 2.5299999713897705,
+   "downloads": 56026
+  },
+  {
+   "id": "grassy_cobblestone",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 55335
+  },
+  {
+   "id": "rock_ground_02",
+   "w": 3.0,
+   "h": 3.0,
+   "downloads": 53638
+  },
+  {
+   "id": "large_sandstone_blocks_01",
+   "w": 3.0,
+   "h": 3.0,
+   "downloads": 51814
+  },
+  {
+   "id": "white_sandstone_bricks_03",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 48761
+  },
+  {
+   "id": "mud_cracked_dry_03",
+   "w": 1.5,
+   "h": 1.5000001192092896,
+   "downloads": 46887
+  },
+  {
+   "id": "seaworn_sandstone_brick",
+   "w": 1.6900001764297485,
+   "h": 1.6900001764297485,
+   "downloads": 44641
+  },
+  {
+   "id": "sandstone_blocks_04",
+   "w": 3.0,
+   "h": 3.0,
+   "downloads": 42893
+  },
+  {
+   "id": "sandy_gravel",
+   "w": 2.09999942779541,
+   "h": 2.09999942779541,
+   "downloads": 40030
+  },
+  {
+   "id": "forest_floor",
+   "w": 2.1399996280670166,
+   "h": 2.1399996280670166,
+   "downloads": 39177
+  },
+  {
+   "id": "dirt",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 36434
+  },
+  {
+   "id": "sand_03",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 35792
+  },
+  {
+   "id": "white_sandstone_bricks",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 32537
+  },
+  {
+   "id": "coral_ground_02",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 31050
+  },
+  {
+   "id": "mud_cracked_dry_riverbed_002",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 30310
+  }
+ ],
+ "rock": [
+  {
+   "id": "rock_face_03",
+   "w": 2.6999995708465576,
+   "h": 2.6999995708465576,
+   "downloads": 193146
+  },
+  {
+   "id": "forest_ground_04",
+   "w": 3.1500000953674316,
+   "h": 3.1500000953674316,
+   "downloads": 175284
+  },
+  {
+   "id": "rocks_ground_02",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 155587
+  },
+  {
+   "id": "rock_boulder_dry",
+   "w": 1.7999999523162842,
+   "h": 1.8000001907348633,
+   "downloads": 146341
+  },
+  {
+   "id": "stone_tiles_02",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 137020
+  },
+  {
+   "id": "rustic_stone_wall_02",
+   "w": 1.5,
+   "h": 1.5,
+   "downloads": 135816
+  },
+  {
+   "id": "rock_01",
+   "w": 1.5,
+   "h": 1.5,
+   "downloads": 135200
+  },
+  {
+   "id": "gray_rocks",
+   "w": 1.7999995946884155,
+   "h": 1.7999995946884155,
+   "downloads": 132031
+  },
+  {
+   "id": "ganges_river_pebbles",
+   "w": 2.1599998474121094,
+   "h": 2.1599998474121094,
+   "downloads": 127359
+  },
+  {
+   "id": "mossy_rock",
+   "w": 3.0,
+   "h": 3.0,
+   "downloads": 119765
+  },
+  {
+   "id": "rocky_trail",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 119017
+  },
+  {
+   "id": "stone_wall",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 114230
+  },
+  {
+   "id": "rocky_trail_02",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 111623
+  },
+  {
+   "id": "castle_wall_slates",
+   "w": 2.5,
+   "h": 2.5,
+   "downloads": 101273
+  },
+  {
+   "id": "japanese_stone_wall",
+   "w": 1.8999998569488525,
+   "h": 1.8999998569488525,
+   "downloads": 99773
+  },
+  {
+   "id": "dry_riverbed_rock",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 98481
+  },
+  {
+   "id": "rock_05",
+   "w": 1.5,
+   "h": 1.5,
+   "downloads": 94632
+  },
+  {
+   "id": "broken_wall",
+   "w": 3.0,
+   "h": 3.0,
+   "downloads": 93546
+  },
+  {
+   "id": "granular_concrete",
+   "w": 2.4000000953674316,
+   "h": 2.4000000953674316,
+   "downloads": 89779
+  },
+  {
+   "id": "rock_tile_floor",
+   "w": 1.9600000381469727,
+   "h": 1.9600000381469727,
+   "downloads": 87342
+  },
+  {
+   "id": "rock_08",
+   "w": 1.5,
+   "h": 1.5,
+   "downloads": 84480
+  },
+  {
+   "id": "plastered_stone_wall",
+   "w": 2.5,
+   "h": 2.5,
+   "downloads": 83318
+  },
+  {
+   "id": "rock_04",
+   "w": 1.5,
+   "h": 1.5,
+   "downloads": 82707
+  },
+  {
+   "id": "rock_06",
+   "w": 1.5,
+   "h": 1.5,
+   "downloads": 81628
+  }
+ ],
+ "hdri_forest": [
+  {
+   "id": "lilienstein",
+   "w": 0,
+   "h": 0,
+   "downloads": 773842
+  },
+  {
+   "id": "je_gray_02",
+   "w": 0,
+   "h": 0,
+   "downloads": 445546
+  },
+  {
+   "id": "alps_field",
+   "w": 0,
+   "h": 0,
+   "downloads": 280073
+  },
+  {
+   "id": "park_parking",
+   "w": 0,
+   "h": 0,
+   "downloads": 163045
+  },
+  {
+   "id": "pond_bridge_night",
+   "w": 0,
+   "h": 0,
+   "downloads": 162353
+  },
+  {
+   "id": "rainforest_trail",
+   "w": 0,
+   "h": 0,
+   "downloads": 150543
+  },
+  {
+   "id": "gamrig",
+   "w": 0,
+   "h": 0,
+   "downloads": 139832
+  },
+  {
+   "id": "misty_pines",
+   "w": 0,
+   "h": 0,
+   "downloads": 124027
+  },
+  {
+   "id": "lauter_waterfall",
+   "w": 0,
+   "h": 0,
+   "downloads": 105324
+  },
+  {
+   "id": "autumn_forest_04",
+   "w": 0,
+   "h": 0,
+   "downloads": 102130
+  },
+  {
+   "id": "forest_slope",
+   "w": 0,
+   "h": 0,
+   "downloads": 95783
+  },
+  {
+   "id": "mossy_forest",
+   "w": 0,
+   "h": 0,
+   "downloads": 86704
+  },
+  {
+   "id": "phalzer_forest_01",
+   "w": 0,
+   "h": 0,
+   "downloads": 86629
+  },
+  {
+   "id": "neurathen_rock_castle",
+   "w": 0,
+   "h": 0,
+   "downloads": 86320
+  },
+  {
+   "id": "blue_grotto",
+   "w": 0,
+   "h": 0,
+   "downloads": 81597
+  },
+  {
+   "id": "whipple_creek_regional_park_04",
+   "w": 0,
+   "h": 0,
+   "downloads": 74866
+  },
+  {
+   "id": "snowy_forest_path_01",
+   "w": 0,
+   "h": 0,
+   "downloads": 74029
+  },
+  {
+   "id": "autumn_ground",
+   "w": 0,
+   "h": 0,
+   "downloads": 71303
+  },
+  {
+   "id": "river_walk_1",
+   "w": 0,
+   "h": 0,
+   "downloads": 68822
+  },
+  {
+   "id": "snowy_hillside",
+   "w": 0,
+   "h": 0,
+   "downloads": 67610
+  },
+  {
+   "id": "snowy_forest_path_02",
+   "w": 0,
+   "h": 0,
+   "downloads": 64615
+  },
+  {
+   "id": "shady_patch",
+   "w": 0,
+   "h": 0,
+   "downloads": 60822
+  },
+  {
+   "id": "autumn_meadow",
+   "w": 0,
+   "h": 0,
+   "downloads": 56175
+  },
+  {
+   "id": "monks_forest",
+   "w": 0,
+   "h": 0,
+   "downloads": 55222
+  }
+ ],
+ "hdri_trees": [
+  {
+   "id": "zawiszy_czarnego",
+   "w": 0,
+   "h": 0,
+   "downloads": 27974
+  },
+  {
+   "id": "promenade_de_vidy",
+   "w": 0,
+   "h": 0,
+   "downloads": 22327
+  },
+  {
+   "id": "gum_trees",
+   "w": 0,
+   "h": 0,
+   "downloads": 5966
+  }
+ ]
+}

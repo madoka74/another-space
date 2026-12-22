@@ -3,7 +3,7 @@
 ## 성능 예산 (그림 메모리)
 
 그림 719장, 기기에서 펼치면 모두 2510.8MB (art 226.7MB, sky 497.7MB, tex 1786.4MB)
-  기준값 저장: /home/runner/work/another-space/another-space/tools/check/budget_baseline.json
+  기준 2510.8MB 안 (한도 2636.3MB)
   큰 그림: tex/far_mtn.png 4096×1024, tex/far_mtn_a.png 4096×1024, tex/far_mtn_ln.png 4096×1024, tex/far_mtn_lna.png 4096×1024, tex/far_peaks.png 4096×1024, tex/far_peaks_a.png 4096×1024
 
 ## 하늘의 해 방향 (앱 그늘 방향 135°와 같아야 함)
@@ -37,16 +37,16 @@
   ✓ camp     prop   bark         한 장 0.8m, 사진 실제 1.00×1.00m → 앱이 0.80배로 보임
   ! camp     ground grass        한 장 2.2m, 사진 실제 15.00×15.00m → 앱이 0.15배로 보임
   ✓ forest   floor  moss         한 장 1.6m, 사진 실제 2.14×2.14m → 앱이 0.75배로 보임
-  ! forest   prop   mossrock     한 장 0.9m, 사진 실제 3.00×3.00m → 앱이 0.30배로 보임
+  ✓ forest   prop   mossrock     한 장 2.1m, 사진 실제 3.00×3.00m → 앱이 0.70배로 보임
   ✓ forest   ground moss         한 장 2.0m, 사진 실제 2.14×2.14m → 앱이 0.93배로 보임
-  ! valley   floor  pebble       한 장 1.4m, 사진 실제 2.16×2.16m → 앱이 0.65배로 보임
+  ✓ valley   floor  pebble       한 장 1.7m, 사진 실제 2.16×2.16m → 앱이 0.79배로 보임
   ! valley   prop   rock         한 장 0.9m, 사진 실제 50.00×50.00m → 앱이 0.02배로 보임
   ✓ valley   ground pebble       한 장 1.8m, 사진 실제 2.16×2.16m → 앱이 0.83배로 보임
   ! sea      floor  sand         한 장 2.0m, 사진 실제 15.00×15.00m → 앱이 0.13배로 보임
   ! sea      ground sand         한 장 2.4m, 사진 실제 15.00×15.00m → 앱이 0.16배로 보임
   ✓ village  floor  dirt         한 장 1.8m, 사진 실제 2.07×2.07m → 앱이 0.87배로 보임
   ! village  ground grass        한 장 2.2m, 사진 실제 15.00×15.00m → 앱이 0.15배로 보임
-  ! city     prop   concrete     한 장 1.0m, 사진 실제 3.00×3.00m → 앱이 0.33배로 보임
+  ✓ city     prop   concrete     한 장 2.2m, 사진 실제 3.00×3.00m → 앱이 0.73배로 보임
   ✓ cafe     floor  planks_dark  한 장 1.6m, 사진 실제 2.00×2.00m → 앱이 0.80배로 보임
   ✓ cafe     wall   brick        한 장 1.6m, 사진 실제 1.40×1.40m → 앱이 1.14배로 보임
   ✓ cafe     prop   walnut       한 장 0.8m, 사진 실제 1.00×1.00m → 앱이 0.80배로 보임
