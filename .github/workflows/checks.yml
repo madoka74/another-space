@@ -29,7 +29,7 @@ jobs:
         run: python3 tools/check/scan.py 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; test ${PIPESTATUS[0]} -eq 0
 
   spec:
-    runs-on: macos-15            # 비전프로 SDK 가 필요 없어 자리가 넉넉한 맥 (macos-26 은 자리가 없어 15분 기다리다 취소된 적 있음)
+    runs-on: macos-15-intel      # 비전프로 SDK 가 필요 없어 인텔 맥으로 — 애플 칩 맥은 GitHub 자리 부족으로 15분 안에 못 잡혀 취소되는 일이 잦음 (12/22 세 번)
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
