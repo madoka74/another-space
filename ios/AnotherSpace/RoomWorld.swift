@@ -1827,7 +1827,7 @@ final class RoomWorld {
             if forestSkyOpen && b.layer == 2 { r = max(r, (b.base + b.height) * 3.4) }      // 가까운 숲 띠도 19도 아래로
             let nightTex = dark ? b.night : nil
             let tex = nightTex ?? b.tex
-            let k: SIMD3<Float>
+            var k: SIMD3<Float>
             if nightTex != nil {
                 k = SIMD3<Float>(repeating: 0.95) * (fog ? 0.8 : 1)       // 불 켜진 창은 밤에도 밝게
             } else {
