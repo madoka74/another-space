@@ -2,9 +2,9 @@
 
 ## 성능 예산 (그림 메모리)
 
-그림 715장, 기기에서 펼치면 모두 2356.8MB (art 226.7MB, sky 497.7MB, tex 1632.4MB)
-  tex·sky 2130.2MB: 기준 2284.1MB 안 (한도 2398.3MB)
-  큰 그림: tex/far_mtn.png 4096×1024, tex/far_mtn_a.png 4096×1024, tex/far_mtn_ln.png 4096×1024, tex/far_mtn_lna.png 4096×1024, tex/far_peaks.png 4096×1024, tex/far_peaks_a.png 4096×1024
+그림 691장, 기기에서 펼치면 모두 2054.9MB (art 226.7MB, sky 497.7MB, tex 1330.5MB)
+  tex·sky 1828.2MB: 기준 2284.1MB 안 (한도 2398.3MB)
+  큰 그림: sky/sky_afternoon_clear.jpg 4096×1024, sky/sky_afternoon_cloudy.jpg 4096×1024, sky/sky_afternoon_overcast.jpg 4096×1024, sky/sky_afternoon_storm.jpg 4096×1024, sky/sky_dawn_clear.jpg 4096×1024, sky/sky_dawn_cloudy.jpg 4096×1024
 
 ## 하늘의 해 방향 (앱 그늘 방향 135°와 같아야 함)
 
@@ -63,5 +63,5 @@
 - preview_dusk.jpg: camp · forest · valley · sea · village · city
 - preview_night.jpg: camp · forest · valley · sea · village · city
 - textures.jpg: 실사 무늬 bark, brick, cliff, concrete, dirt, fabric, grass, house_plaster, house_stone, house_stucco, house_wood, moss, mossrock, oak, pebble, planks, planks_dark, rock, sand, walnut
-- cutouts.jpg: tree_pine, tree_broad, tree_twisted, pine_branch, leaf_clump, palm_frond, barrier_camp, barrier_forest, barrier_valley, barrier_sea, barrier_village, barrier_city, photo_pines, photo_broad, far_city, far_city_night, far_islands, mid_cliffs, pano_hills, pano_peaks
+- cutouts.jpg: pine_branch, leaf_clump, palm_frond, barrier_camp, barrier_forest, barrier_valley, barrier_sea, barrier_village, barrier_city, photo_pines, photo_broad, far_city, far_city_night, far_islands, pano_hills, pano_peaks
 - skies.jpg: sky_afternoon_clear, sky_afternoon_cloudy, sky_afternoon_overcast, sky_afternoon_storm, sky_dawn_clear, sky_dawn_cloudy, sky_dawn_overcast, sky_dawn_storm, sky_dusk_clear, sky_dusk_cloudy, sky_dusk_overcast, sky_dusk_storm, sky_morning_clear, sky_morning_cloudy, sky_morning_overcast, sky_morning_storm, sky_night_clear, sky_night_cloudy, sky_night_overcast, sky_night_storm
