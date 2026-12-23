@@ -29,6 +29,21 @@ final class WorldsTests: XCTestCase {
         for t in Worlds.times { XCTAssertNotEqual(Worlds.icon(t.id), "circle", "시간 \(t.id) 기호 없음") }
     }
 
+    /// 천장: 하늘로 열리는 곳은 바깥 장소와 채광창이 있는 카페(유리 지붕)·집(통나무집 채광창)뿐.
+    /// 창 없는 방(전시관·음악감상실)은 천장도 막힘 — 0.5.94 까지 전시관 천장이 하늘로 뚫려 들보 사이로 하늘·나무가 보였음 (형선 기기 확인)
+    func testWindowlessRoomsHaveClosedCeiling() {
+        let openCeiling: Set<String> = ["cafe", "home"]
+        for p in Worlds.places {
+            for t in Worlds.times {
+                let st = Worlds.style(p.id, time: t.id)
+                if st.open { continue }
+                XCTAssertEqual(st.skylight, openCeiling.contains(p.id), "\(p.id) (\(t.id)): 천장이 하늘로 열리는지가 정한 것과 다름")
+            }
+        }
+        XCTAssertFalse(Worlds.style("gallery", time: "afternoon").skylight, "전시관 천장은 막힘")
+        XCTAssertFalse(Worlds.style("music", time: "afternoon").skylight, "음악감상실 천장은 막힘")
+    }
+
     func testEveryCombinationGivesFiniteLight() {
         for p in Worlds.places { for w in Worlds.weathers { for t in Worlds.times {
             let title = Worlds.title(place: p.id, weather: w.id, time: t.id)

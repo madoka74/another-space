@@ -22,7 +22,7 @@ struct WorldStyle {
     let ground: String              // 바깥 땅 무늬 (창·벽 너머)
     let groundTile: Float
     let groundFar: SIMD3<Float>     // 멀리 땅 색
-    let skylight: Bool              // 실내 장소: 천장에 유리 지붕 틀
+    let skylight: Bool              // 실내 장소: 천장이 하늘로 열림(카페 유리 지붕·집 채광창). false 면 막힌 천장 (전시관·음악감상실)
 }
 
 enum Worlds {
@@ -130,7 +130,7 @@ enum Worlds {
         case "gallery":
             return WorldStyle(floor: "marble", floorTile: 2.0, wall: "plaster", wallTile: 2.0, prop: "marble", propTile: 1.0, propTint: w,
                               open: false, barrier: "", barrierH: 0, ground: "grass", groundTile: 2.2,
-                              groundFar: [0.26, 0.32, 0.20], skylight: true)
+                              groundFar: [0.26, 0.32, 0.20], skylight: false)      // 0.5.95: 창 없는 전시관은 천장도 막힘 (빛 확산 유리 천장 — addGalleryCeiling)
         case "music":
             // 음악감상실: 짙은 양모 카펫, 천을 씌운 흡음 패널 벽, 호두나무 가구 (창·채광창 없는 방음된 방)
             return WorldStyle(floor: "carpet_music", floorTile: 1.6, wall: "acoustic", wallTile: 1.2, prop: "walnut", propTile: 0.8,

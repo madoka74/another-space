@@ -3435,10 +3435,12 @@ def main():
         'bands': lambda: (
             band_far_mountains('far_mtn', 101, (176, 190, 210)),
             band_far_mountains('far_peaks', 111, (160, 172, 190), snow=True),
-            # mid_ridge(한 빛 능선)는 0.5.91 부터 앱이 쓰지 않음 (실사 언덕 pano_hills 로) — 만들지 않음
+            # 0.5.95: 0.5.91~0.5.94 의 실사 숲 사진 띠(photo_pines·photo_broad)는 뺌 — 4096px 사진 한 장을 18m 원기둥 한 바퀴에 늘려
+            # 기기에서 1° 에 11px 뿐이라 깨져 보였고, 위 끝(사진 고도 42°)이 하늘에 잘린 줄로 남았고, 사진 속 깊이와 띠의 거리가 맞지 않았음.
+            # 예전처럼 직접 그린 능선·숲 띠를 되풀이해 (1° 에 40px 넘게) 씀 — 형선 기기 확인 (docs/WORKLOG.md 0.5.95)
+            band_ridge_pines('mid_ridge', 121, (70, 92, 96)),
             band_trees('near_pines', 131, 'pine'),
             band_trees('near_broad', 141, 'broad', count=110, dark=(22, 38, 20), lit=(86, 120, 56)),
-            photo_treeline('photo_pines', 'near_pines'), photo_treeline('photo_broad', 'near_broad'),
             # mid_cliffs(직접 그린 절벽 띠)는 앱이 부르지 않음 (0.5.92 확인) — 만들지 않음. 계곡 절벽은 입체 암벽(cliff 사진 무늬)
             band_village('mid_village', 161), band_village('mid_village_night', 161, night=True),
             band_city('far_city', 171), band_city('far_city_night', 171, night=True),

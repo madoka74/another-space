@@ -185,7 +185,6 @@ def main():
     ids = set(SKIES.values())
     for a, b in PANOS.values():
         ids |= {a, b}
-    ids |= set(TREELINES.values())
     jobs = [(sky_url(i), sky_path(i)) for i in sorted(ids)]
     jobs += [(tex_url(i), tex_path(i)) for i in sorted(set(TEXTURES.values()))]
     with ThreadPoolExecutor(4) as ex:

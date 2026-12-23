@@ -31,7 +31,7 @@ struct Decor {
         let size: ClosedRange<Float>
         let d: ClosedRange<Float>
     }
-    /// photo_* 띠 (0.5.91): 360° 실사 숲 사진에서 하늘을 지워 오려 낸 한 바퀴 띠 (make_assets.photo_treeline).
+    /// (0.5.91~0.5.94 의 photo_* 실사 숲 사진 띠는 0.5.95 에 뺌 — docs/WORKLOG.md)
     /// 방 반지름 + 14m(작은 방이면 가운데에서 약 18m)에 세우고 높이·아래 끝은 그 거리에서 사진의 고도(-6°~42°)와 같게 맞춘 값.
     /// 예전 near_pines·near_broad(직접 그린 만화 같은 나무 실루엣)는 사진을 받지 못한 빌드에서 같은 이름으로 대신 씀
     var bands: [Band] = []
@@ -48,15 +48,17 @@ struct Decor {
         var d = Decor()
         switch place {
         case "camp":
-            // 0.5.91: 한 빛으로 칠한 능선(mid_ridge)은 뺌 — 실사 언덕(pano_hills)을 가리고 숲 띠 사이로 납작한 실루엣이 보였음
+            // 0.5.95: 0.5.91~0.5.94 의 실사 숲 사진 띠(photo_pines, 방 둘레 14m 원기둥 한 바퀴)를 예전 띠로 되돌림 — 기기에서 사진이 깨져 보이고
+            // 위 끝이 하늘에 잘린 줄로 보였음 (docs/WORKLOG.md 0.5.95). 직접 그린 띠는 되풀이라 1° 에 40px 넘게 선명
             d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0),
-                       Band(tex: "photo_pines", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
+                       Band(tex: "mid_ridge", radius: 140, height: 32, base: -3, aspect: 4, layer: 1),
+                       Band(tex: "near_pines", radius: 34, relative: true, height: 20, base: -1, aspect: 2, layer: 2)]
             d.trees = [Trees(tex: "tree_pine", count: 18, h: 8...15, d: 3...20)]
             d.tents = true
             d.lanterns = true
         case "forest":
-            d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0),
-                       Band(tex: "photo_broad", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
+            d.bands = [Band(tex: "mid_ridge", radius: 140, height: 40, base: -3, aspect: 4, layer: 1),
+                       Band(tex: "near_broad", radius: 24, relative: true, height: 24, base: -1, aspect: 2, layer: 2)]
             d.trees = [Trees(tex: "tree_broad", count: 16, h: 10...18, d: 2...16),
                        Trees(tex: "tree_pine", count: 10, h: 12...20, d: 3...18)]
             d.rocks = Rocks(tex: "mossrock", count: 7, size: 0.4...1.2, d: 1.5...10)
@@ -88,8 +90,8 @@ struct Decor {
         case "music":
             break                    // 방음된 닫힌 방: 바깥 풍경 없음
         default:   // home
-            d.bands = [Band(tex: "pano_hills", radius: 270, height: 68, base: -7, aspect: 0, layer: 0),
-                       Band(tex: "photo_pines", radius: 14, relative: true, height: 18.1, base: -0.29, aspect: 0, layer: 2)]
+            d.bands = [Band(tex: "mid_ridge", radius: 140, height: 32, base: -3, aspect: 4, layer: 1),
+                       Band(tex: "near_pines", radius: 26, relative: true, height: 20, base: -1, aspect: 2, layer: 2)]
             d.trees = [Trees(tex: "tree_pine", count: 12, h: 9...16, d: 2...14)]
         }
         return d
@@ -398,9 +400,13 @@ final class RoomWorld {
             local.addChild(e)
             tinted.append((e, style.floor, Worlds.safe(tint, min: 0.4), true))
         }
-        // 천장 = 하늘 세계로 열린 창 (천장보다 2cm 아래). 음악감상실은 막힌 흡음 천장 + 매입 조명
+        // 천장 = 하늘 세계로 열린 창 (천장보다 2cm 아래) — 바깥 장소와 채광창 있는 실내(카페·집)만 (style.skylight).
+        // 막힌 천장: 음악감상실은 흡음 천장 + 매입 조명, 전시관은 흰 천장 + 빛 확산 유리(시간·날씨 빛깔) — 0.5.95 까지 전시관 천장이 하늘로 뚫려 있었음
+        let closedCeiling = !style.open && !style.skylight
         if musicRoom {
             addMusicCeiling(rects, L, floorY: floorY, y: ceilY - 0.02)
+        } else if closedCeiling {
+            addGalleryCeiling(rects, L, y: ceilY - 0.02)
         } else if let m = Self.flatMesh(rects, L, y: ceilY - 0.02, tile: 1) {
             portalEntity(m, clipAt: SIMD3<Float>(roomCenter.x, ceilY - 0.02, roomCenter.z), normal: SIMD3<Float>(0, -1, 0))
         }
@@ -408,7 +414,7 @@ final class RoomWorld {
             openWalls(segs, L, floorY: floorY, ceilY: ceilY)
         } else {
             solidWalls(segs, L, floorY: floorY, ceilY: ceilY)
-            if room.place == "cafe" { addCafeCeiling(rects, L, y: ceilY - 0.03) } else if !musicRoom { addSkylightFrame(rects, L, y: ceilY - 0.06) }
+            if room.place == "cafe" { addCafeCeiling(rects, L, y: ceilY - 0.03) } else if !closedCeiling { addSkylightFrame(rects, L, y: ceilY - 0.06) }
         }
         addDoors(L, floorY: floorY, ceilY: ceilY)
         flushDoorPortal()                            // 처음부터 문 판(벽)을 벽 포털에 넣어 둠
@@ -1615,6 +1621,46 @@ final class RoomWorld {
             }
         }
         if let e = trims.entity("lampTrims", ink(SIMD3<Float>(0.1, 0.1, 0.1))) { local.addChild(e) }
+    }
+
+    /// 전시관 천장 (0.5.95): 창 없는 전시관은 하늘로 뚫리지 않은 흰 천장. 가운데에 미술관의 빛 확산 유리 천장(위의 채광창 빛이
+    /// 젖빛 유리를 거쳐 고르게 들어오는 것)을 두고, 유리 빛깔은 그 방 하늘 그림에서 잰 빛(시간·날씨) — 하늘은 안 보여도 시간이 느껴지게.
+    /// 면 몇 장뿐이라 그리기 비용은 예전 하늘 창(포털 면)보다 가벼움
+    private func addGalleryCeiling(_ rects: [PRect], _ L: Layout, y: Float) {
+        let tk = Worlds.safe(tint * shades[2], min: 0.3)
+        if let m = Self.flatMesh(rects, L, y: y, tile: style.wallTile, roomUV: true) {
+            let e = ModelEntity(mesh: m, materials: [Tex.unlit(style.wall, tint: tk)])      // 벽과 같은 흰 회벽 (표시 방식은 Tex 가)
+            local.addChild(e)
+            tinted.append((e, style.wall, tk, false))
+        }
+        // 유리 빛: 하늘 평균 빛깔의 색조 × 시간 밝기 × 날씨
+        var hue = Worlds.timeTint(room.time, indoor: false)
+        if let a = Worlds.skyLight(room.time, weather: room.weather, "amb") { hue = a }
+        let mx = max(hue.x, max(hue.y, hue.z), 0.001)
+        let level: Float = ["night": 0.10, "dawn": 0.42, "dusk": 0.70, "morning": 0.92][room.time] ?? 0.96
+        let glow = simd_min(SIMD3<Float>(repeating: 1), (hue / mx * 0.35 + SIMD3<Float>(repeating: 0.65)) * level * Worlds.weatherDim(room.weather))
+        var glass = Geo(), frame = Geo()
+        for r in rects {
+            let w = r.1.x - r.0.x, d = r.1.y - r.0.y
+            guard w > 1.6, d > 1.6 else { continue }
+            let inset: Float = 0.55
+            let x0 = r.0.x + inset, x1 = r.1.x - inset, z0 = r.0.y + inset, z1 = r.1.y - inset
+            func P(_ x: Float, _ z: Float, _ yy: Float) -> SIMD3<Float> { let f = L.flat(SIMD2<Float>(x, z)); return SIMD3<Float>(f.x, yy, f.y) }
+            glass.quad(P(x0, z0, y - 0.004), P(x1, z0, y - 0.004), P(x1, z1, y - 0.004), P(x0, z1, y - 0.004),
+                       SIMD2<Float>(0, 0), SIMD2<Float>(1, 0), SIMD2<Float>(1, 1), SIMD2<Float>(0, 1))
+            // 유리를 나누는 가는 살 (약 0.9m) + 테두리
+            let nx = max(1, Int(((x1 - x0) / 0.9).rounded())), nz = max(1, Int(((z1 - z0) / 0.9).rounded()))
+            for i in 0...nx {
+                let x = x0 + (x1 - x0) * Float(i) / Float(nx)
+                frame.wall(P(x, z0, y), P(x, z1, y), y0: -0.012, y1: 0, u0: 0, u1: 1)
+            }
+            for j in 0...nz {
+                let z = z0 + (z1 - z0) * Float(j) / Float(nz)
+                frame.wall(P(x0, z, y), P(x1, z, y), y0: -0.012, y1: 0, u0: 0, u1: 1)
+            }
+        }
+        if let e = glass.entity("laylight", lineMode ? Ink.paper(1) : ink(glow)) { local.addChild(e) }
+        if let e = frame.entity("laylightFrame", ink(SIMD3<Float>(0.72, 0.72, 0.70) * Worlds.safe(tint, min: 0.4))) { local.addChild(e) }
     }
 
     // MARK: 하늘 세계

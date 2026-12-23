@@ -206,6 +206,8 @@ def ph_dims(pid):
     return None
 
 
+CLIFF_COMPARE = [('cliff_side', 9.0), ('marble_cliff_06', 9.0)]      # 0.5.95: 0.5.94 이전·이후 계곡 절벽 무늬
+
 CODE_TILES = [
     ('village', 'wall', 'house_stone', 1.4, 'o1: wall, y0: -0.05, y1: hh + lift, tile: 1.4'),       # 돌담 (addBarriers)
     ('village', 'house', 'house_stone', 2.5, '("house_stone", [1, 1, 1], 2.5)'),                    # 시골집 벽 (addVillageHouses)
@@ -313,7 +315,7 @@ def sky_light(name):
     return json.load(open(p)).get(name)
 
 
-def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0, room_r=4.0):
+def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0, room_r=4.0, pitch_deg=0.0, extra=None):
     """앱 RoomWorld 와 같은 규칙: tint = timeTint 밝기 × 하늘 빛깔(Worlds.outdoorTint), haze = 하늘 지평선 빛(Worlds.haze),
     가운데 띠 = min(tint·0.62 + haze·0.45, haze). 방은 반지름 room_r m 로 봄 (방 둘레 띠의 거리)"""
     sky_name = f'sky_{time}_clear'
@@ -331,11 +333,13 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0, room_r=4.0):
     yaw = math.radians(yaw_deg)
     f = (W / 2) / math.tan(math.radians(hfov / 2))
     xs = (np.arange(W) + 0.5 - W / 2) / f
-    ys = -(np.arange(H) + 0.5 - H / 2 * 0.86) / f            # 지평선을 조금 위로 (땅을 더 많이)
+    ys = -(np.arange(H) + 0.5 - H / 2 * (0.86 if pitch_deg == 0 else 1.0)) / f      # 수평으로 볼 땐 지평선을 조금 위로 (땅을 더 많이)
     X, Y = np.meshgrid(xs, ys)
-    fwd = np.array([math.cos(yaw), 0, math.sin(yaw)])
+    pc, ps = math.cos(math.radians(pitch_deg)), math.sin(math.radians(pitch_deg))      # 올려다보는 각 (기기 사진처럼)
+    fwd = np.array([math.cos(yaw) * pc, ps, math.sin(yaw) * pc])
     right = np.array([-math.sin(yaw), 0, math.cos(yaw)])
-    d = fwd[None, None, :] + X[..., None] * right[None, None, :] + Y[..., None] * np.array([0, 1, 0])[None, None, :]
+    upv = np.cross(right, fwd)
+    d = fwd[None, None, :] + X[..., None] * right[None, None, :] + Y[..., None] * upv[None, None, :]
     d /= np.linalg.norm(d, axis=-1, keepdims=True)
     el = np.degrees(np.arcsin(np.clip(d[..., 1], -1, 1)))
     az = np.degrees(np.arctan2(d[..., 2], d[..., 0])) % 360
@@ -397,6 +401,8 @@ def render(place, time, st, yaw_deg, W=640, H=400, hfov=90.0, room_r=4.0):
         nearer = (down & (np.sqrt((t_far * d[..., 0]) ** 2 + (t_far * d[..., 2]) ** 2) < radius))[mb] & (rr[mb] < 80) if gp else np.zeros(mb.sum(), bool)
         a[nearer] = 0
         col[mb] = cur * (1 - a) + bc * (k ** 2.2)[None, :] * a
+    if extra is not None:
+        extra(col, d, az, el, pix, tint, eye)
     out = np.clip(col, 0, 1) ** (1 / 2.2)
     return (out * 255).astype(np.uint8)
 
@@ -445,6 +451,82 @@ def previews(outdir, styles):
     return made
 
 
+# ───────────── 6) 지평선 띠 검사 (0.5.95, 빌드를 막음) ─────────────
+# 0.5.91~0.5.94 의 실사 숲 사진 띠는 4096px 한 장을 방 둘레 18m 원기둥 한 바퀴에 늘려 기기에서 1° 에 11px 뿐이라 깨져 보였고,
+# 사진을 고도 42° 에서 잘라 띠 위 끝이 하늘에 곧은 줄로 남았음 (형선 기기 사진). 미리보기는 1° 에 7px 로 그려 이를 못 봤음.
+# 기기(Vision Pro)는 가운데에서 1° 에 30px 안팎을 보여 줌 → 가까운 띠일수록 촘촘해야 함
+BAND_PPD = {2: 24.0, 1: 12.0, 0: 8.0}           # 층(가까운 2 · 가운데 1 · 먼 0)마다 1° 에 최소 픽셀
+
+
+def band_checks():
+    ok, lines = True, []
+    seen = set()
+    for place in ('camp', 'forest', 'valley', 'sea', 'village', 'city', 'cafe', 'gallery', 'home'):
+        for name, radius, height, base, layer in bands_of(place, 4.0):
+            key = (place, name)
+            if key in seen:
+                continue
+            seen.add(key)
+            bp, ap = os.path.join(RES, 'tex', name + '.png'), os.path.join(RES, 'tex', name + '_a.png')
+            if not os.path.exists(bp):
+                lines.append(f'  · {place:8s} {name:16s} 그림 없음 (재료를 안 만든 검사)')
+                continue
+            w, h = Image.open(bp).size
+            reps = 1.0 if asp.get(name, 4) == 0 else max(1, round(2 * math.pi * radius / (height * asp.get(name, 4))))
+            ppd = w * reps / 360.0
+            vppd = h / max(1e-3, math.degrees(math.atan2(base + height - 1.6, radius) - math.atan2(base - 1.6, radius)))
+            need = BAND_PPD.get(layer, 8.0)
+            res_ok = min(ppd, vppd) >= need
+            top = 0.0
+            if os.path.exists(ap):
+                a = np.asarray(Image.open(ap).convert('L')).astype(np.float32) / 255
+                top = float(a[:max(1, a.shape[0] // 100)].mean())
+            top_ok = top < 0.02
+            ok &= res_ok and top_ok
+            flag = '✓' if res_ok and top_ok else '✗'
+            lines.append(f'  {flag} {place:8s} {name:16s} 층 {layer}, 거리 {radius:.0f}m, 1°에 가로 {ppd:.0f}·세로 {vppd:.0f}px (최소 {need:.0f})'
+                         + ('' if top_ok else f', 위 끝이 잘림(맨 위 줄 채움 {top:.0%})'))
+    return ok, lines
+
+
+DEVICE = dict(W=1920, H=1080, hfov=56.0)      # 1° 에 34px 쯤 (기기 가운데 해상도)
+
+
+def device_previews(outdir, styles, extra_for=None):
+    """기기 사진과 같은 해상도·자세(수평, 30° 올려다봄)로 숲 장소를 그림 — 띠가 깨지거나 위가 잘리는지 사람이 봄"""
+    made = []
+    for place in ('camp', 'forest', 'home', 'valley'):
+        if place not in styles:
+            continue
+        for time in ('afternoon', 'dusk'):
+            if not os.path.exists(os.path.join(RES, 'sky', f'sky_{time}_clear.jpg')):
+                continue
+            ims = [render(place, time, styles[place], SUN_AZ + 180, pitch_deg=pt, extra=(extra_for(place) if extra_for else None), **DEVICE)
+                   for pt in (0.0, 30.0)]
+            fn = f'device_{place}_{time}.jpg'
+            Image.fromarray(np.concatenate(ims, axis=0)).resize((1280, 1440), Image.LANCZOS).save(os.path.join(outdir, fn), quality=80, optimize=True)
+            made.append(fn)
+    return made
+
+
+def cliff_extra(tex_path, tile, base_r=44.0):
+    """계곡 둘레 절벽(RoomWorld.addCliffRing: 방 둘레 +40m, 높이 34±9m, 무늬 한 장 tile m)을 근사해 그려 넣음"""
+    t = Tex2(tex_path)
+
+    def f(col, d, az, el, pix, tint, eye):
+        horiz = np.sqrt(d[..., 0] ** 2 + d[..., 2] ** 2)
+        tb = base_r / np.maximum(1e-6, horiz)
+        y = eye + tb * d[..., 1]
+        a = np.radians(az)
+        top = 34 + 9 * np.sin(a * 3 + 1.3)
+        m = (y > -2) & (y < top)
+        Wt = t.levels[0].shape[1]
+        lod = np.log2(np.maximum(1e-6, tb[m] * pix / tile * Wt))
+        c, _ = t.sample(base_r * a[m] / tile, (top[m] - y[m]) / tile, lod)
+        col[m] = c * (np.asarray(tint) * 0.85) ** 2.2
+    return f
+
+
 def contact_sheet(outdir, names, fn, cell=220, cols=6, folder='tex'):
     ims = []
     for n in names:
@@ -479,12 +561,42 @@ def main():
     ok, msgs, sky_rows = check_skies()
     ok_all &= ok
     rep += ['## 하늘의 해 방향 (앱 그늘 방향 135°와 같아야 함)', '', '✓ 맞음 · ✗ 20° 넘게 다름 · 점(·) 해가 또렷하지 않아 재기만 함', ''] + msgs + ['']
+    ok, msgs = band_checks()
+    ok_all &= ok
+    rep += ['## 지평선 띠 (해상도·위 끝 — 빌드를 막음)', '', '가까운 띠 1°에 24px, 가운데 12px, 먼 띠 8px 이상, 맨 위 줄은 비어야 함 (하늘에 잘린 줄이 없게)', ''] + msgs + ['']
     if '--budget-only' not in args:
         styles = world_styles()
         lines, _ = check_scale(styles)
         rep += ['## 실사 무늬 크기 (Poly Haven 실제 크기 대비 앱에서 보이는 배율, 0.7~1.45 밖이면 !)', ''] + lines + ['']
         if out:
             made = previews(out, styles)
+            cliff = os.path.join(RES, 'tex', 'cliff.jpg')
+            dev = device_previews(out, styles, extra_for=lambda p: cliff_extra(cliff, 9.0) if p == 'valley' and os.path.exists(cliff) else None)
+            rep += ['## 기기 해상도 미리보기 (1° 에 34px, 위: 수평 · 아래: 30° 올려다봄, 해 반대쪽)', ''] + [f'- {fn}' for fn in dev] + ['']
+            # 계곡 절벽 무늬 비교: CLIFF_COMPARE 의 사진들을 같은 자리·같은 깔림으로 (예전 것과 나란히)
+            try:
+                import fetch_env
+                cmp_rows = []
+                for pid, tile in CLIFF_COMPARE:
+                    pth = fetch_env.tex_path(pid)
+                    if not os.path.exists(pth):
+                        fetch_env.get(fetch_env.tex_url(pid), pth)
+                    if os.path.exists(pth):
+                        small = os.path.join(out, '_cliff_tmp.jpg')
+                        Image.open(pth).convert('RGB').resize((1024, 1024), Image.LANCZOS).save(small, quality=92)
+                        im = render('valley', 'afternoon', styles['valley'], SUN_AZ + 180, pitch_deg=15.0, extra=cliff_extra(small, tile), **DEVICE)
+                        os.remove(small)
+                        cmp_rows.append((pid, tile, im))
+                if cmp_rows:
+                    from PIL import ImageDraw
+                    sheet = Image.fromarray(np.concatenate([r[2] for r in cmp_rows], axis=0)).resize((1280, 720 * len(cmp_rows)), Image.LANCZOS)
+                    dr = ImageDraw.Draw(sheet)
+                    for i, (pid, tile, _) in enumerate(cmp_rows):
+                        dr.text((12, 12 + i * 720), f'{pid} (tile {tile}m)', fill=(255, 255, 0))
+                    sheet.save(os.path.join(out, 'compare_cliff.jpg'), quality=80, optimize=True)
+                    rep += ['- compare_cliff.jpg: 계곡 절벽 무늬 ' + ' · '.join(f'{p} {t}m' for p, t, _ in cmp_rows), '']
+            except Exception as e:
+                rep += [f'- 절벽 비교 실패: {e}', '']
             rep += ['## 장면 미리보기 (줄마다 장소, 왼쪽 = 해 쪽, 오른쪽 = 반대쪽)', '']
             for fn, places in made:
                 rep += [f'- {fn}: ' + ' · '.join(places)]
