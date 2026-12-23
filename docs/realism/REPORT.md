@@ -2,9 +2,9 @@
 
 ## 성능 예산 (그림 메모리)
 
-그림 691장, 기기에서 펼치면 모두 2054.9MB (art 226.7MB, sky 497.7MB, tex 1330.5MB)
-  tex·sky 1828.2MB: 기준 2284.1MB 안 (한도 2398.3MB)
-  큰 그림: sky/sky_afternoon_clear.jpg 4096×1024, sky/sky_afternoon_cloudy.jpg 4096×1024, sky/sky_afternoon_overcast.jpg 4096×1024, sky/sky_afternoon_storm.jpg 4096×1024, sky/sky_dawn_clear.jpg 4096×1024, sky/sky_dawn_cloudy.jpg 4096×1024
+그림 695장, 기기에서 펼치면 모두 2208.8MB (art 226.7MB, sky 497.7MB, tex 1484.4MB)
+  tex·sky 1982.1MB: 기준 2284.1MB 안 (한도 2398.3MB)
+  큰 그림: tex/mid_ridge.png 4096×1024, tex/mid_ridge_a.png 4096×1024, tex/mid_ridge_ln.png 4096×1024, tex/mid_ridge_lna.png 4096×1024, sky/sky_afternoon_clear.jpg 4096×1024, sky/sky_afternoon_cloudy.jpg 4096×1024
 
 ## 하늘의 해 방향 (앱 그늘 방향 135°와 같아야 함)
 
@@ -30,6 +30,24 @@
   · night_cloudy           해 방위  132° 고도   6° 또렷함 0.91
   · night_overcast         해 방위  136° 고도  24° 또렷함 0.95
   · night_storm            해 방위  137° 고도  46° 또렷함 0.68
+
+## 지평선 띠 (해상도·위 끝 — 빌드를 막음)
+
+가까운 띠 1°에 24px, 가운데 12px, 먼 띠 8px 이상, 맨 위 줄은 비어야 함 (하늘에 잘린 줄이 없게)
+
+  ✓ camp     pano_hills       층 0, 거리 270m, 1°에 가로 23·세로 23px (최소 8)
+  ✓ camp     mid_ridge        층 1, 거리 140m, 1°에 가로 80·세로 79px (최소 12)
+  ✓ camp     near_pines       층 2, 거리 38m, 1°에 가로 48·세로 51px (최소 24)
+  ✓ forest   mid_ridge        층 1, 거리 140m, 1°에 가로 57·세로 64px (최소 12)
+  ✓ forest   near_broad       층 2, 거리 28m, 1°에 가로 32·세로 34px (최소 24)
+  ✓ valley   pano_peaks       층 0, 거리 270m, 1°에 가로 23·세로 23px (최소 8)
+  ✓ sea      far_islands      층 0, 거리 280m, 1°에 가로 80·세로 78px (최소 8)
+  ✓ village  pano_hills       층 0, 거리 270m, 1°에 가로 23·세로 23px (최소 8)
+  ✓ city     far_city         층 1, 거리 260m, 1°에 가로 28·세로 31px (최소 12)
+  ✓ cafe     far_city         층 1, 거리 74m, 1°에 가로 17·세로 20px (최소 12)
+  ✓ gallery  pano_hills       층 0, 거리 270m, 1°에 가로 23·세로 23px (최소 8)
+  ✓ home     mid_ridge        층 1, 거리 140m, 1°에 가로 80·세로 79px (최소 12)
+  ✓ home     near_pines       층 2, 거리 30m, 1°에 가로 40·세로 41px (최소 24)
 
 ## 실사 무늬 크기 (Poly Haven 실제 크기 대비 앱에서 보이는 배율, 0.7~1.45 밖이면 !)
 
@@ -67,6 +85,19 @@
   ✓ valley   fall   cliff        한 장 7.0m, 사진 실제 8.14×8.14m → 앱이 0.86배로 보임
   ✓ valley   talus  rock         한 장 3.0m, 사진 실제 2.70×2.70m → 앱이 1.11배로 보임
 
+## 기기 해상도 미리보기 (1° 에 34px, 위: 수평 · 아래: 30° 올려다봄, 해 반대쪽)
+
+- device_camp_afternoon.jpg
+- device_camp_dusk.jpg
+- device_forest_afternoon.jpg
+- device_forest_dusk.jpg
+- device_home_afternoon.jpg
+- device_home_dusk.jpg
+- device_valley_afternoon.jpg
+- device_valley_dusk.jpg
+
+- compare_cliff.jpg: 계곡 절벽 무늬 cliff_side 9.0m · marble_cliff_06 9.0m
+
 ## 장면 미리보기 (줄마다 장소, 왼쪽 = 해 쪽, 오른쪽 = 반대쪽)
 
 - preview_morning.jpg: camp · forest · valley · sea · village · city
@@ -74,5 +105,5 @@
 - preview_dusk.jpg: camp · forest · valley · sea · village · city
 - preview_night.jpg: camp · forest · valley · sea · village · city
 - textures.jpg: 실사 무늬 bark, brick, cliff, concrete, dirt, fabric, grass, house_plaster, house_stone, house_stucco, house_wood, moss, mossrock, oak, pebble, planks, planks_dark, rock, sand, walnut
-- cutouts.jpg: pine_branch, leaf_clump, palm_frond, barrier_camp, barrier_forest, barrier_valley, barrier_sea, barrier_village, barrier_city, photo_pines, photo_broad, far_city, far_city_night, far_islands, pano_hills, pano_peaks
+- cutouts.jpg: pine_branch, leaf_clump, palm_frond, barrier_camp, barrier_forest, barrier_valley, barrier_sea, barrier_village, barrier_city, far_city, far_city_night, far_islands, pano_hills, pano_peaks
 - skies.jpg: sky_afternoon_clear, sky_afternoon_cloudy, sky_afternoon_overcast, sky_afternoon_storm, sky_dawn_clear, sky_dawn_cloudy, sky_dawn_overcast, sky_dawn_storm, sky_dusk_clear, sky_dusk_cloudy, sky_dusk_overcast, sky_dusk_storm, sky_morning_clear, sky_morning_cloudy, sky_morning_overcast, sky_morning_storm, sky_night_clear, sky_night_cloudy, sky_night_overcast, sky_night_storm
