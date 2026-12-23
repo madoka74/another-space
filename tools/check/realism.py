@@ -217,8 +217,7 @@ CODE_TILES = [
     ('village', 'house', 'house_wood', 1.0, '("house_wood", [1, 1, 1], 1.0)'),
     ('village', 'plinth', 'rock', 2.4, 'h: base, yaw: yaw, tile: 2.4)'),                          # 시골집 돌 기단
     ('sea', 'post', 'bark', 0.8, 'y1: H + 0.05 + lift, tile: 0.8'),                                # 바닷가 말뚝
-    ('valley', 'cliff', 'cliff', 9.0, 'SIMD2<Float>(arc / 9, H0 * f0 / 9)'),                        # 폭포 뒤 절벽
-    ('valley', 'fall', 'cliff', 7.0, 'simd_dot(p - back, n0) / 7, p.y / 7)'),                     # 폭포 뒤 절벽
+    # 계곡 절벽(cliff)은 일부러 실제보다 크게 깖 — 40m 밖 큰 암벽은 사진 속 결이 지층처럼 커 보여야 자연스러움 (0.5.95 비교, compare_cliff.jpg)
     ('valley', 'talus', 'rock', 3.0, 'SIMD2<Float>(i0.x, i0.z) / 3'),                               # 절벽 아래 돌무더기
 ]
 
