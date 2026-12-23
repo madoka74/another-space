@@ -1687,18 +1687,49 @@ def photo_forest_band(name, kind, seed, count, hmin, hmax):
             if -size < xx < W + size:
                 _stamp(cv, None, sp, xx, y, size, ang, shade)
 
+    # 줄기: 실사 나무껍질 사진(fetch_env.TEXTURES['bark'])을 세로로 잘라 둥근 그늘(가장자리 어둡게)·위로 가늘어지게
+    bark_img = None
+    try:
+        import fetch_env
+        bp = fetch_env.tex_path(fetch_env.TEXTURES['bark'])
+        if os.path.exists(bp):
+            bark_img = np.asarray(Image.open(bp).convert('RGB').resize((512, 512), Image.LANCZOS)).astype(np.float32)
+    except Exception:
+        bark_img = None
+
     def bark(x, y0, y1, wd, shade, hz):
-        col = np.array([62, 46, 34.0]) * shade * (1 - hz) + haze_c * hz * 0.8
-        d = ImageDraw.Draw(cv)
+        ht, wd = int(y1 - y0), max(3, int(wd))
+        if ht < 4:
+            return
+        if bark_img is not None:
+            cw = int(r.uniform(40, 80)); ch = max(8, int(cw * ht / wd)); ox = int(r.uniform(0, 512 - cw))
+            strip = np.concatenate([bark_img] * (ch // 512 + 1), axis=0)[:ch, ox:ox + cw]
+            tex = np.asarray(Image.fromarray(strip.astype(np.uint8)).resize((wd, ht), Image.LANCZOS)).astype(np.float32)
+        else:
+            tex = np.full((ht, wd, 3), [62, 46, 34.0])
+        u = (np.arange(wd) + 0.5) / wd
+        cyl = 0.35 + 0.65 * np.sin(np.pi * u) ** 0.6
+        tex = tex * (cyl * shade)[None, :, None] * 0.85
+        tex = tex * (1 - hz) + haze_c * hz * 0.8
+        yy = np.arange(ht)[:, None] / ht                             # 0 위 … 1 아래
+        half = (0.36 + 0.64 * yy) * wd / 2                           # 위로 갈수록 가늘게
+        a = (np.abs((np.arange(wd)[None, :] + 0.5) - wd / 2) <= half).astype(np.float32)
+        im = Image.fromarray(np.dstack([np.clip(tex, 0, 255), a * 255]).astype(np.uint8), 'RGBA')
         for dx in (0, -W, W):
-            d.polygon([(x + dx - wd / 2, y1), (x + dx + wd / 2, y1), (x + dx + wd * 0.18, y0), (x + dx - wd * 0.18, y0)],
-                      fill=tuple(int(v) for v in col) + (255,))
+            xx = int(x + dx - wd / 2)
+            if -wd < xx < W:
+                cv.alpha_composite(im, (max(0, xx), max(0, int(y0))), (max(0, -xx), 0))
 
     trees = []
     for i in range(count):
         dep = r.random() ** 0.8                                   # 0 먼 줄 … 1 가까운 줄
         trees.append((dep, (i + r.uniform(0, 0.9)) / count * W))
     trees.sort()
+    if clumps and kind != 'pine':
+        # 맨 뒤 숲 속 (줄기 사이로 하늘이 아니라 더 먼 숲이 보이게): 옅은 잎 덩이를 낮게 한 줄
+        for i in range(int(W / 70)):
+            stamp(clumps[r.integers(len(clumps))], i * 70 + r.uniform(0, 50), H * (ground - r.uniform(0.12, 0.32)),
+                  H * r.uniform(0.22, 0.34), r.uniform(0, 2 * math.pi), r.uniform(0.35, 0.5), 0.55)
     for dep, x in trees:
         h = H * r.uniform(hmin, hmax) * (0.62 + 0.38 * dep)
         h = min(h, H * (ground - 0.08))
@@ -1733,7 +1764,7 @@ def photo_forest_band(name, kind, seed, count, hmin, hmax):
             blobs.append((base - h * 0.86, x))                    # 꼭대기
             for by, bx in sorted(blobs, key=lambda q: -q[0]):     # 아래 덩이 먼저 (위 덩이가 밝게 덮음)
                 t = (base - by) / h
-                lt = (0.4 + 0.7 * t) * r.uniform(0.85, 1.1) * sh
+                lt = (0.32 + 0.6 * t) * r.uniform(0.85, 1.1) * sh
                 stamp(clumps[r.integers(len(clumps))], bx, by, cw * r.uniform(0.42, 0.6), r.uniform(0, 2 * math.pi), lt, hz)
     # 발치: 덤불(잎 덩이·가지)로 줄기 사이 밑을 메움 + 맨 아래는 짙은 땅
     d = ImageDraw.Draw(cv)
