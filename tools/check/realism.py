@@ -206,6 +206,19 @@ def ph_dims(pid):
     return None
 
 
+CODE_TILES = [
+    ('village', 'wall', 'house_stone', 1.4, 'o1: wall, y0: -0.05, y1: hh + lift, tile: 1.4'),       # 돌담 (addBarriers)
+    ('village', 'house', 'house_stone', 2.5, '("house_stone", [1, 1, 1], 2.5)'),                    # 시골집 벽 (addVillageHouses)
+    ('village', 'house', 'house_stucco', 2.5, '("house_stucco", [1, 0.97, 0.92], 2.5)'),
+    ('village', 'house', 'house_plaster', 2.5, '("house_plaster", [0.94, 0.97, 1], 2.5)'),
+    ('village', 'house', 'brick', 1.6, '("brick", [0.85, 0.78, 0.74], 1.6)'),
+    ('village', 'house', 'house_wood', 2.0, '("house_wood", [1, 1, 1], 2.0)'),
+    ('sea', 'post', 'bark', 0.8, 'y1: H + 0.05 + lift, tile: 0.8'),                                # 바닷가 말뚝
+    ('valley', 'cliff', 'cliff', 9.0, 'SIMD2<Float>(arc / 9, H0 * f0 / 9)'),                        # 폭포 뒤 절벽
+    ('valley', 'talus', 'rock', 3.0, 'SIMD2<Float>(i0.x, i0.z) / 3'),                               # 절벽 아래 돌무더기
+]
+
+
 def check_scale(styles):
     try:
         import fetch_env
@@ -217,7 +230,19 @@ def check_scale(styles):
             n = st.get(slot)
             if n and n in fetch_env.TEXTURES and tk in st:
                 uses.append((place, slot, n, float(st[tk])))
-    lines, rows = [], []
+    # 0.5.94: 장소 설정(WorldStyle) 밖에서 코드에 글자로 적힌 깔림 크기 — (장소, 쓰는 곳, 그림, 한 장 m, 그 코드 조각).
+    # 코드 조각이 RoomWorld.swift 에 없으면 '코드가 바뀜' 으로 알려 이 목록을 고치게 함
+    try:
+        src = open(os.path.join(ROOT, 'ios', 'AnotherSpace', 'RoomWorld.swift'), encoding='utf-8').read()
+    except Exception:
+        src = ''
+    stale = []
+    for place, slot, n, tile, snip in CODE_TILES:
+        if snip in src:
+            uses.append((place, slot, n, tile))
+        else:
+            stale.append(f'  ? {place:8s} {slot:6s} {n:12s} 코드가 바뀜 (찾는 조각: {snip}) — realism.py CODE_TILES 를 고칠 것')
+    lines, rows = list(stale), []
     cache = {}
     for place, slot, n, tile in uses:
         pid = fetch_env.TEXTURES[n]

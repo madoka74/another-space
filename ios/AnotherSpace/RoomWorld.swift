@@ -256,7 +256,9 @@ final class RoomWorld {
         let dc = Decor.of(r.place)
         let night = r.time == "night" || r.time == "dawn"
         var l: [(String, String)] = [(Worlds.skyName(time: r.time, weather: r.weather), "sky"), (st.floor, "tex"), (st.prop, "tex"), (st.ground, "tex")]
-        l.append((st.open ? st.barrier : st.wall, "tex"))
+        // 0.5.94: 바깥 장소의 울타리는 입체(addBarriers — 나무껍질·이끼·바위·돌집 무늬, 아래에서 읽어 둠)라 한 장짜리 울타리 그림(st.barrier)은
+        // 그리지 않는데 읽어 두기만 해 방마다 1024×512 그림 한 장이 메모리에 남아 있었음
+        if !st.open { l.append((st.wall, "tex")) }
 
         for b in dc.bands where !b.nightOnly || night { l.append(((night ? b.night : nil) ?? b.tex, "tex")) }
         for t in dc.trees { l.append((t.tex == "tree_pine" ? "pine_branch" : (t.tex == "tree_twisted" ? "palm_frond" : "leaf_clump"), "tex")) }
