@@ -1620,7 +1620,132 @@ def _stamp(canvas, acc, spr, cx, cy, size, ang, shade):
     cur = math.atan2(ax[1], ax[0])
     im = im.rotate(math.degrees(cur - ang), resample=Image.BICUBIC, expand=True)
     x, y = int(cx - im.size[0] / 2), int(cy - im.size[1] / 2)
+    if x >= canvas.size[0] or y >= canvas.size[1] or x + im.size[0] <= 0 or y + im.size[1] <= 0:
+        return                                                   # 그림 밖
     canvas.alpha_composite(im, (max(0, x), max(0, y)), (max(0, -x), max(0, -y)))
+
+
+def _foliage_sprites():
+    """실사 잎·전나무 잔가지 조각 (photo_foliage 와 같은 사진·같은 오리기). 없으면 (None, None)"""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fetch_env
+        lp, tp = fetch_env.foliage_path('leaves'), fetch_env.foliage_path('twigs')
+    except Exception:
+        return None, None
+    leaves = twigs = None
+    if os.path.exists(lp):
+        leaves = _sprites(Image.open(lp), lambda m, ar, asp: m[1] > m[2] * 1.1 and m[1] > 40)
+        if leaves:
+            tot = sum((c * a[..., None]).sum((0, 1)) for c, a, _, _ in leaves); n = sum(a.sum() for _, a, _, _ in leaves)
+            gain = np.array([95, 136, 54.0]) / np.maximum(tot / n, 1)
+            leaves = [(np.clip(c * gain, 0, 255), a, ax, ct) for c, a, ax, ct in leaves]
+    if os.path.exists(tp):
+        twigs = _sprites(Image.open(tp), lambda m, ar, asp: m[1] > m[0] * 1.02 and m[1] > 30)
+    return (leaves if leaves and len(leaves) >= 3 else None), (twigs if twigs and len(twigs) >= 2 else None)
+
+
+def _clump_sprite(leaves, seed, S=256, n=260):
+    """실사 잎으로 둥근 잎 덩이 하나 (넓은잎 나무 수관을 쌓는 조각) → _stamp 가 받는 모양"""
+    r = rng(seed)
+    cv = Image.new('RGBA', (S * 2, S * 2), (0, 0, 0, 0))
+    jobs = []
+    for _ in range(n):
+        ang = r.uniform(0, 2 * math.pi); rad = (r.random() ** 0.55) * S * 0.42
+        cx, cy = S + math.cos(ang) * rad * 2, S + math.sin(ang) * rad * 2 * 0.9
+        light = float(np.clip(0.55 - (cy - S) / (2 * S) * 0.9 + rad / S * 0.25 + r.normal(0, 0.1), 0, 1))
+        jobs.append((light, cx, cy, ang))
+    for light, cx, cy, ang in sorted(jobs):
+        _stamp(cv, None, leaves[r.integers(len(leaves))], cx, cy, r.uniform(34, 54), ang + r.normal(0, 0.9), 0.38 + 0.72 * light)
+    arr = np.asarray(cv.resize((S, S), Image.LANCZOS)).astype(np.float32)
+    return (arr[..., :3], arr[..., 3] / 255, np.array([0.0, -1.0]), np.array([S / 2, S / 2]))
+
+
+def photo_forest_band(name, kind, seed, count, hmin, hmax):
+    """0.5.96: 방 둘레 숲 띠를 실사 잎·전나무 잔가지로 나무 하나하나 쌓아 그림 (0.5.91 의 '360° 사진 한 장 늘리기'와 다름).
+    - 크기·되풀이는 예전 직접 그린 띠(band_trees, 2896×1448 을 방 둘레에 6번쯤 되풀이)와 같아 기기에서 1° 에 40px 넘게 선명.
+    - 나무를 먼 줄 → 가까운 줄 순서로: 먼 줄은 작고 낮게·하늘빛으로 옅게(공기 원근), 가까운 줄은 크고 짙게. 윗선은 나무 꼭대기마다 들쭉날쭉,
+      맨 위 8% 는 비움(하늘에 잘린 줄 없음). 바늘잎은 가지가 층마다 양옆으로 처지며 뻗고, 넓은잎은 잎 덩이를 쌓은 수관.
+    - 잎·가지 사진은 입체 나무의 잎 판(pine_branch·leaf_clump)과 같은 사진이라 앞의 입체 나무와 어울림.
+    - 위·바깥은 밝고 아래·안쪽은 그늘 (띠가 방 둘레를 도니 해 쪽을 정하지 않고 위에서 오는 빛으로)
+    사진을 못 받으면 예전 그린 띠를 그대로 둠."""
+    leaves, twigs = _foliage_sprites()
+    if (kind == 'pine' and twigs is None) or (kind != 'pine' and leaves is None):
+        print('  실사 숲 띠: 잎 사진 없음 → 그린 띠 그대로', name, flush=True)
+        return
+    W = int(round(math.sqrt(MAX_PX * 2))); H = W // 2          # 2896×1448 (예전 띠와 같음)
+    r = rng(seed)
+    cv = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    haze_c = np.array([150, 168, 176.0])
+    clumps = [_clump_sprite(leaves, seed * 10 + i) for i in range(5)] if leaves else None
+    ground = 0.965
+
+    def stamp(spr, x, y, size, ang, shade, hz):
+        sp = spr if hz <= 0 else (spr[0] * (1 - hz) + haze_c * (hz / max(shade, 0.05)), spr[1], spr[2], spr[3])     # _stamp 가 shade 를 곱함
+        for dx in (0, -W, W):
+            xx = x + dx
+            if -size < xx < W + size:
+                _stamp(cv, None, sp, xx, y, size, ang, shade)
+
+    def bark(x, y0, y1, wd, shade, hz):
+        col = np.array([62, 46, 34.0]) * shade * (1 - hz) + haze_c * hz * 0.8
+        d = ImageDraw.Draw(cv)
+        for dx in (0, -W, W):
+            d.polygon([(x + dx - wd / 2, y1), (x + dx + wd / 2, y1), (x + dx + wd * 0.18, y0), (x + dx - wd * 0.18, y0)],
+                      fill=tuple(int(v) for v in col) + (255,))
+
+    trees = []
+    for i in range(count):
+        dep = r.random() ** 0.8                                   # 0 먼 줄 … 1 가까운 줄
+        trees.append((dep, (i + r.uniform(0, 0.9)) / count * W))
+    trees.sort()
+    for dep, x in trees:
+        h = H * r.uniform(hmin, hmax) * (0.62 + 0.38 * dep)
+        h = min(h, H * (ground - 0.08))
+        base = H * (ground - 0.05 * (1 - dep))
+        hz = 0.5 * (1 - dep) ** 1.3
+        sh = 0.55 + 0.45 * dep
+        if kind == 'pine':
+            w = h * r.uniform(0.34, 0.44)
+            bark(x, base - h * 0.6, base, h * 0.028, sh * 0.8, hz)          # 줄기는 아래쪽만 (위는 가지에 가려짐)
+            tiers = max(8, int(h / 15))
+            for k in range(tiers):
+                t = 0.1 + 0.9 * k / tiers                         # 아래 → 위
+                y = base - t * h
+                hw = w / 2 * (1 - t) ** 0.85 * r.uniform(0.82, 1.15) + h * 0.015
+                lt = (0.42 + 0.62 * t ** 0.7) * r.uniform(0.85, 1.1) * sh
+                for side in (-1, 1):
+                    droop = r.uniform(0.12, 0.45)
+                    stamp(twigs[r.integers(len(twigs))], x + side * hw * 0.48, y + hw * 0.12, hw * 1.15,
+                          math.atan2(math.sin(droop), side * math.cos(droop)), lt, hz)
+                if k % 2 == 0:                                    # 가운데를 채우는 앞쪽 가지
+                    stamp(twigs[r.integers(len(twigs))], x + r.uniform(-0.2, 0.2) * hw, y, hw * 0.9, r.uniform(0, 2 * math.pi), lt * 0.92, hz)
+            stamp(twigs[r.integers(len(twigs))], x, base - h + h * 0.03, h * 0.07, -math.pi / 2, (1.0 * sh), hz)
+        else:
+            cw = h * r.uniform(0.5, 0.7)
+            bark(x, base - h * 0.55, base, h * 0.045, sh, hz)
+            cy = base - h * 0.62
+            blobs = []
+            for _ in range(int(7 + 5 * r.random())):
+                a = r.uniform(0, 2 * math.pi); rr = r.random() ** 0.7
+                bx, by = x + math.cos(a) * cw * 0.38 * rr, cy + math.sin(a) * h * 0.26 * rr
+                blobs.append((by, bx))
+            blobs.append((base - h * 0.86, x))                    # 꼭대기
+            for by, bx in sorted(blobs, key=lambda q: -q[0]):     # 아래 덩이 먼저 (위 덩이가 밝게 덮음)
+                t = (base - by) / h
+                lt = (0.4 + 0.7 * t) * r.uniform(0.85, 1.1) * sh
+                stamp(clumps[r.integers(len(clumps))], bx, by, cw * r.uniform(0.42, 0.6), r.uniform(0, 2 * math.pi), lt, hz)
+    # 발치: 덤불(잎 덩이·가지)로 줄기 사이 밑을 메움 + 맨 아래는 짙은 땅
+    d = ImageDraw.Draw(cv)
+    d.rectangle([0, int(H * ground), W, H], fill=(24, 32, 20, 255))
+    for i in range(int(W / 26)):
+        x = i * 26 + r.uniform(0, 20)
+        spr = clumps[r.integers(len(clumps))] if clumps else twigs[r.integers(len(twigs))]
+        stamp(spr, x, H * (ground - 0.01), H * r.uniform(0.07, 0.12), r.uniform(0, 2 * math.pi), r.uniform(0.32, 0.5), 0.0)
+    arr = np.asarray(cv).astype(np.float32)
+    arr[: int(H * 0.08), :, 3] = 0                                # 맨 위는 늘 비움 (하늘에 잘린 줄 없게)
+    save_png(name, arr[..., :3], arr[..., 3] / 255)
+    print('  실사 숲 띠:', name, W, 'x', H, '나무', count, flush=True)
 
 
 def photo_foliage():
@@ -3441,6 +3566,9 @@ def main():
             band_ridge_pines('mid_ridge', 121, (70, 92, 96)),
             band_trees('near_pines', 131, 'pine'),
             band_trees('near_broad', 141, 'broad', count=110, dark=(22, 38, 20), lit=(86, 120, 56)),
+            # 0.5.96: 위의 그린 띠를 실사 잎·잔가지로 나무 하나하나 쌓은 띠로 덮어씀 (같은 이름·크기 — 사진이 없으면 그린 띠 그대로)
+            photo_forest_band('near_pines', 'pine', 131, 90, 0.45, 0.92),
+            photo_forest_band('near_broad', 'broad', 141, 110, 0.45, 0.92),
             # mid_cliffs(직접 그린 절벽 띠)는 앱이 부르지 않음 (0.5.92 확인) — 만들지 않음. 계곡 절벽은 입체 암벽(cliff 사진 무늬)
             band_village('mid_village', 161), band_village('mid_village_night', 161, night=True),
             band_city('far_city', 171), band_city('far_city_night', 171, night=True),
