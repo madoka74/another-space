@@ -32,8 +32,6 @@ struct Decor {
         let d: ClosedRange<Float>
     }
     /// (0.5.91~0.5.94 의 photo_* 실사 숲 사진 띠는 0.5.95 에 뺌 — docs/WORKLOG.md)
-    /// 방 반지름 + 14m(작은 방이면 가운데에서 약 18m)에 세우고 높이·아래 끝은 그 거리에서 사진의 고도(-6°~42°)와 같게 맞춘 값.
-    /// 예전 near_pines·near_broad(직접 그린 만화 같은 나무 실루엣)는 사진을 받지 못한 빌드에서 같은 이름으로 대신 씀
     var bands: [Band] = []
     var trees: [Trees] = []
     var rocks: Rocks? = nil
