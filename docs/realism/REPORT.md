@@ -60,9 +60,11 @@
   ✓ village  house  house_stucco 한 장 2.5m, 사진 실제 3.00×3.00m → 앱이 0.83배로 보임
   ✓ village  house  house_plaster 한 장 2.5m, 사진 실제 2.00×2.00m → 앱이 1.25배로 보임
   ✓ village  house  brick        한 장 1.6m, 사진 실제 1.40×1.40m → 앱이 1.14배로 보임
-  ! village  house  house_wood   한 장 2.0m, 사진 실제 1.00×1.00m → 앱이 2.00배로 보임
+  ✓ village  house  house_wood   한 장 1.0m, 사진 실제 1.00×1.00m → 앱이 1.00배로 보임
+  ✓ village  plinth rock         한 장 2.4m, 사진 실제 2.70×2.70m → 앱이 0.89배로 보임
   ✓ sea      post   bark         한 장 0.8m, 사진 실제 1.00×1.00m → 앱이 0.80배로 보임
-  ! valley   cliff  cliff        한 장 9.0m, 사진 실제 1.83×1.83m → 앱이 4.92배로 보임
+  ✓ valley   cliff  cliff        한 장 9.0m, 사진 실제 8.14×8.14m → 앱이 1.11배로 보임
+  ✓ valley   fall   cliff        한 장 7.0m, 사진 실제 8.14×8.14m → 앱이 0.86배로 보임
   ✓ valley   talus  rock         한 장 3.0m, 사진 실제 2.70×2.70m → 앱이 1.11배로 보임
 
 ## 장면 미리보기 (줄마다 장소, 왼쪽 = 해 쪽, 오른쪽 = 반대쪽)
