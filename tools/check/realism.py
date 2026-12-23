@@ -212,9 +212,11 @@ CODE_TILES = [
     ('village', 'house', 'house_stucco', 2.5, '("house_stucco", [1, 0.97, 0.92], 2.5)'),
     ('village', 'house', 'house_plaster', 2.5, '("house_plaster", [0.94, 0.97, 1], 2.5)'),
     ('village', 'house', 'brick', 1.6, '("brick", [0.85, 0.78, 0.74], 1.6)'),
-    ('village', 'house', 'house_wood', 2.0, '("house_wood", [1, 1, 1], 2.0)'),
+    ('village', 'house', 'house_wood', 1.0, '("house_wood", [1, 1, 1], 1.0)'),
+    ('village', 'plinth', 'rock', 2.4, 'h: base, yaw: yaw, tile: 2.4)'),                          # 시골집 돌 기단
     ('sea', 'post', 'bark', 0.8, 'y1: H + 0.05 + lift, tile: 0.8'),                                # 바닷가 말뚝
     ('valley', 'cliff', 'cliff', 9.0, 'SIMD2<Float>(arc / 9, H0 * f0 / 9)'),                        # 폭포 뒤 절벽
+    ('valley', 'fall', 'cliff', 7.0, 'simd_dot(p - back, n0) / 7, p.y / 7)'),                     # 폭포 뒤 절벽
     ('valley', 'talus', 'rock', 3.0, 'SIMD2<Float>(i0.x, i0.z) / 3'),                               # 절벽 아래 돌무더기
 ]
 

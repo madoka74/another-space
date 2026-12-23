@@ -53,7 +53,7 @@ TEXTURES = {
     'rock': 'rock_face_03',         # 0.5.90: 2.7m 바위 겉면 (예전 aerial_rocks_02 는 50×50m 하늘 사진 — 바위 겉에 작은 돌밭이 보였음)
     'mossrock': 'mossy_rock',
     'bark': 'bark_brown_02',
-    'cliff': 'cliff_side',          # 계곡 폭포 뒤 절벽·절벽 띠 (세로 암벽 사진)
+    'cliff': 'marble_cliff_06',     # 0.5.94: 계곡 폭포 뒤 절벽·둘레 절벽 (실제 8.1m 암벽 — 예전 cliff_side 는 1.83m 사진을 9m 에 깔아 금·결이 5배 크게 보였음)
     'fabric': 'wool_boucle',        # (예전 통나무집 가구 — 모든 가구가 천이라 어색해서 oak로 바꿈)
     'oak': 'grey_oak_veneer_01',
     'house_stucco': 'beige_wall_001',          # 시골집·거리 건물 벽: 실제 회벽 (밝은 베이지)

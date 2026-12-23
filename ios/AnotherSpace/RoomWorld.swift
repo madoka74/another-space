@@ -2023,7 +2023,7 @@ final class RoomWorld {
         // 벽: 실사 사진 무늬 (베이지 회벽·칠한 회벽·돌·벽돌·나무 판자) — 집마다 빛깔을 조금씩 달리
         let wallKinds: [(String, SIMD3<Float>, Float)] = [("house_stucco", [1, 0.97, 0.92], 2.5), ("house_stucco", [1, 0.9, 0.78], 2.5),
                                                           ("house_plaster", [0.94, 0.97, 1], 2.5), ("house_stone", [1, 1, 1], 2.5),
-                                                          ("brick", [0.85, 0.78, 0.74], 1.6), ("house_wood", [1, 1, 1], 2.0)]
+                                                          ("brick", [0.85, 0.78, 0.74], 1.6), ("house_wood", [1, 1, 1], 1.0)]      // 0.5.94: 판자 벽 사진은 실제 1m (2.0 이면 판자가 두 배 넓게 보였음)
         let roofCols: [SIMD3<Float>] = [[0.62, 0.26, 0.18], [0.34, 0.38, 0.44], [0.4, 0.28, 0.2], [0.3, 0.4, 0.3], [0.5, 0.2, 0.16]]
         let shutterCols: [SIMD3<Float>] = [[0.24, 0.36, 0.28], [0.22, 0.3, 0.42], [0.42, 0.26, 0.18], [0.6, 0.55, 0.45]]
         let sun = Worlds.sunDir(room.time)
@@ -2076,7 +2076,7 @@ final class RoomWorld {
                 let rh = hd * pitch
                 let base: Float = 0.45                                          // 돌 기단 높이
                 // 기단 (조금 내밀어)
-                plinth.box(base: p, w: W + 0.12, d: D + 0.12, h: base, yaw: yaw, tile: 1.2)
+                plinth.box(base: p, w: W + 0.12, d: D + 0.12, h: base, yaw: yaw, tile: 2.4)      // 바위 사진 실제 2.7m (0.5.94, 1.2 는 0.44배)
                 // 벽 네 면 (기단 위) + 옆면 박공 삼각형 — 면마다 해 방향 그늘
                 for k in 0..<4 {
                     let a = c[k], b = c[(k + 1) % 4]
