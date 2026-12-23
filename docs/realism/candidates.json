@@ -1,0 +1,340 @@
+{
+ "wood": [
+  {
+   "id": "laminate_floor_02",
+   "w": 1.6999999284744263,
+   "h": 1.7000000476837158,
+   "downloads": 512501
+  },
+  {
+   "id": "wood_table_001",
+   "w": 1.5,
+   "h": 1.5000001192092896,
+   "downloads": 471605
+  },
+  {
+   "id": "oak_veneer_01",
+   "w": 1.8300000429153442,
+   "h": 1.8300000429153442,
+   "downloads": 436976
+  },
+  {
+   "id": "wood_table_worn",
+   "w": 0.5499999523162842,
+   "h": 0.5500000715255737,
+   "downloads": 427265
+  },
+  {
+   "id": "weathered_brown_planks",
+   "w": 1.7999999523162842,
+   "h": 1.7999999523162842,
+   "downloads": 303899
+  },
+  {
+   "id": "wood_floor",
+   "w": 1.6999996900558472,
+   "h": 1.6999996900558472,
+   "downloads": 300946
+  },
+  {
+   "id": "wood_cabinet_worn_long",
+   "w": 1.0,
+   "h": 0.5,
+   "downloads": 281916
+  },
+  {
+   "id": "bark_brown_02",
+   "w": 0.9999990463256836,
+   "h": 0.999998927116394,
+   "downloads": 236670
+  },
+  {
+   "id": "rough_wood",
+   "w": 0.5,
+   "h": 0.5,
+   "downloads": 228088
+  },
+  {
+   "id": "dark_wood",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 226387
+  },
+  {
+   "id": "kitchen_wood",
+   "w": 0.6000000238418579,
+   "h": 0.6000000238418579,
+   "downloads": 217093
+  },
+  {
+   "id": "brown_planks_03",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 158630
+  },
+  {
+   "id": "synthetic_wood",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 155024
+  },
+  {
+   "id": "wood_planks_dirt",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 154555
+  },
+  {
+   "id": "wood_floor_deck",
+   "w": 1.7999999523162842,
+   "h": 1.7999999523162842,
+   "downloads": 150224
+  },
+  {
+   "id": "planks_brown_10",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 150059
+  },
+  {
+   "id": "fine_grained_wood",
+   "w": 0.6000000238418579,
+   "h": 0.6000000238418579,
+   "downloads": 144746
+  },
+  {
+   "id": "weathered_planks",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 144321
+  },
+  {
+   "id": "laminate_floor_03",
+   "w": 2.0799996852874756,
+   "h": 2.0799996852874756,
+   "downloads": 142466
+  },
+  {
+   "id": "wood_planks",
+   "w": 1.499999761581421,
+   "h": 1.499999761581421,
+   "downloads": 140007
+  },
+  {
+   "id": "rosewood_veneer1",
+   "w": 2.430000066757202,
+   "h": 2.430000066757202,
+   "downloads": 133114
+  },
+  {
+   "id": "bark_brown_01",
+   "w": 0.9999990463256836,
+   "h": 0.999998927116394,
+   "downloads": 131285
+  },
+  {
+   "id": "old_planks_02",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 124400
+  },
+  {
+   "id": "bark_willow",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 124026
+  }
+ ],
+ "straw": [
+  {
+   "id": "thatch_roof_angled",
+   "w": 0.5399999618530273,
+   "h": 0.5399999618530273,
+   "downloads": 50274
+  },
+  {
+   "id": "reed_roof_04",
+   "w": 2.5,
+   "h": 2.5,
+   "downloads": 36796
+  },
+  {
+   "id": "riet_01",
+   "w": 2.5,
+   "h": 2.5,
+   "downloads": 34544
+  },
+  {
+   "id": "reed_roof_03",
+   "w": 2.5,
+   "h": 2.5,
+   "downloads": 28674
+  }
+ ],
+ "hay": [
+  {
+   "id": "thatch_roof_angled",
+   "w": 0.5399999618530273,
+   "h": 0.5399999618530273,
+   "downloads": 50274
+  },
+  {
+   "id": "reed_roof_04",
+   "w": 2.5,
+   "h": 2.5,
+   "downloads": 36796
+  },
+  {
+   "id": "reed_roof_03",
+   "w": 2.5,
+   "h": 2.5,
+   "downloads": 28674
+  }
+ ],
+ "planks": [
+  {
+   "id": "laminate_floor_02",
+   "w": 1.6999999284744263,
+   "h": 1.7000000476837158,
+   "downloads": 512501
+  },
+  {
+   "id": "wood_table_worn",
+   "w": 0.5499999523162842,
+   "h": 0.5500000715255737,
+   "downloads": 427265
+  },
+  {
+   "id": "weathered_brown_planks",
+   "w": 1.7999999523162842,
+   "h": 1.7999999523162842,
+   "downloads": 303899
+  },
+  {
+   "id": "wood_cabinet_worn_long",
+   "w": 1.0,
+   "h": 0.5,
+   "downloads": 281916
+  },
+  {
+   "id": "brown_planks_03",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 158630
+  },
+  {
+   "id": "synthetic_wood",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 155024
+  },
+  {
+   "id": "wood_planks_dirt",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 154555
+  },
+  {
+   "id": "wood_floor_deck",
+   "w": 1.7999999523162842,
+   "h": 1.7999999523162842,
+   "downloads": 150224
+  },
+  {
+   "id": "planks_brown_10",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 150059
+  },
+  {
+   "id": "weathered_planks",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 144321
+  },
+  {
+   "id": "laminate_floor_03",
+   "w": 2.0799996852874756,
+   "h": 2.0799996852874756,
+   "downloads": 142466
+  },
+  {
+   "id": "wood_planks",
+   "w": 1.499999761581421,
+   "h": 1.499999761581421,
+   "downloads": 140007
+  },
+  {
+   "id": "old_planks_02",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 124400
+  },
+  {
+   "id": "wood_planks_grey",
+   "w": 1.5,
+   "h": 1.5000001192092896,
+   "downloads": 123219
+  },
+  {
+   "id": "wood_floor_worn",
+   "w": 1.9999996423721313,
+   "h": 1.9999996423721313,
+   "downloads": 120663
+  },
+  {
+   "id": "wooden_planks",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 120548
+  },
+  {
+   "id": "brown_planks_05",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 113373
+  },
+  {
+   "id": "wood_peeling_paint_weathered",
+   "w": 0.7619999647140503,
+   "h": 0.7620000243186951,
+   "downloads": 106622
+  },
+  {
+   "id": "dark_wooden_planks",
+   "w": 2.0,
+   "h": 2.0,
+   "downloads": 95145
+  },
+  {
+   "id": "worn_planks",
+   "w": 1.4000000953674316,
+   "h": 1.4000000953674316,
+   "downloads": 88407
+  },
+  {
+   "id": "raw_plank_wall",
+   "w": 1.8700001239776611,
+   "h": 1.8700001239776611,
+   "downloads": 84882
+  },
+  {
+   "id": "wood_table",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 76319
+  },
+  {
+   "id": "green_rough_planks",
+   "w": 1.5,
+   "h": 1.5,
+   "downloads": 72441
+  },
+  {
+   "id": "moss_wood",
+   "w": 1.0,
+   "h": 1.0,
+   "downloads": 70086
+  }
+ ]
+}

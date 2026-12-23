@@ -55,6 +55,15 @@
   ✓ home     floor  planks       한 장 1.6m, 사진 실제 1.34×1.34m → 앱이 1.19배로 보임
   ✓ home     prop   oak          한 장 0.9m, 사진 실제 1.00×1.00m → 앱이 0.90배로 보임
   ✓ home     ground moss         한 장 2.0m, 사진 실제 2.14×2.14m → 앱이 0.93배로 보임
+  ✓ village  wall   house_stone  한 장 1.4m, 사진 실제 2.00×2.00m → 앱이 0.70배로 보임
+  ✓ village  house  house_stone  한 장 2.5m, 사진 실제 2.00×2.00m → 앱이 1.25배로 보임
+  ✓ village  house  house_stucco 한 장 2.5m, 사진 실제 3.00×3.00m → 앱이 0.83배로 보임
+  ✓ village  house  house_plaster 한 장 2.5m, 사진 실제 2.00×2.00m → 앱이 1.25배로 보임
+  ✓ village  house  brick        한 장 1.6m, 사진 실제 1.40×1.40m → 앱이 1.14배로 보임
+  ! village  house  house_wood   한 장 2.0m, 사진 실제 1.00×1.00m → 앱이 2.00배로 보임
+  ✓ sea      post   bark         한 장 0.8m, 사진 실제 1.00×1.00m → 앱이 0.80배로 보임
+  ! valley   cliff  cliff        한 장 9.0m, 사진 실제 1.83×1.83m → 앱이 4.92배로 보임
+  ✓ valley   talus  rock         한 장 3.0m, 사진 실제 2.70×2.70m → 앱이 1.11배로 보임
 
 ## 장면 미리보기 (줄마다 장소, 왼쪽 = 해 쪽, 오른쪽 = 반대쪽)
 
