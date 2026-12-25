@@ -3,7 +3,7 @@
 #  - spec     : 앱 로직을 앱 파일 그대로 컴파일해 무작위 집·편집·그물로 검사                  ios/Spec
 #  - warnings : 앱 전체를 비전프로 시뮬레이터용으로 컴파일해 모든 경고(동시성 포함)를 모아 기준과 비교   tools/check/warnings.py
 #  - assets   : (손으로 돌릴 때만) 그림·소리 재료를 만들어 코드가 부르는 이름이 다 있는지        tools/check/res_check.py
-# ios.yml(TestFlight)은 static·spec 이 통과해야 빌드함 (경고 검사는 매일 새벽·손으로 돌림). 매일 새벽엔 새 무작위 seed 로 더 많이 돌려 새 경우를 찾음
+# ios.yml(TestFlight)은 static·spec 이 통과해야 빌드함 (경고 검사는 매일 새벽·손으로 돌림). 매일 새벽엔 새 무작위 seed 로 2배(600채) 돌려 새 경우를 찾음
 name: 자동 검사
 on:
   workflow_call:
@@ -30,7 +30,8 @@ jobs:
 
   spec:
     runs-on: macos-15-intel      # 비전프로 SDK 가 필요 없어 인텔 맥으로 — 애플 칩 맥은 GitHub 자리 부족으로 15분 안에 못 잡혀 취소되는 일이 잦음 (12/22 세 번)
-    timeout-minutes: 40
+    # 인텔 맥에서 기본 300채 ≈ 15분. 매일 새벽은 600채 ≈ 30분 (12/24·25 새벽 1500채가 40분 제한을 넘겨 끊겼음)
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -40,7 +41,7 @@ jobs:
       - name: 앱 로직 검사 (무작위 집·편집·벽 맞추기·그물)
         env:
           AS_FUZZ_SEED: ${{ inputs.seed || (github.event_name == 'schedule' && github.run_id) || '' }}
-          AS_FUZZ_ROUNDS: ${{ inputs.rounds || (github.event_name == 'schedule' && '1500') || '' }}
+          AS_FUZZ_ROUNDS: ${{ inputs.rounds || (github.event_name == 'schedule' && '600') || '' }}
         run: |
           set -o pipefail
           echo "seed=${AS_FUZZ_SEED:-기본} rounds=${AS_FUZZ_ROUNDS:-300}"
