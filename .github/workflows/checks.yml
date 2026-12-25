@@ -20,7 +20,46 @@ on:
     branches: [main]
     paths: ['ios/Spec/**', 'tools/check/**', '.github/workflows/checks.yml']
 jobs:
+  # 12/26: 매일 새벽 검사만 고르는 문. 저장소가 비공개이면 맥 검사(spec·warnings)를 돌리지 않음 (비공개면 맥 1분이 무료 시간 약 10분을 씀 —
+  # 12/24·25 새벽 두 번이 무료 2,000분의 상당 부분을 썼음). 지난번에 끝까지 통과한 새벽 검사 뒤로 앱·검사 코드
+  # (ios/ tools/ .github/ version.json)가 안 바뀌었으면 건너뜀. 건너뛴 job 은 '건너뜀'으로 남고 실패가 아니라 메일이 안 감.
+  # TestFlight 빌드 전 검사(ios.yml 에서 부를 때)와 손으로 돌릴 때는 늘 run=mac=true 로 지금처럼 돎.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+      mac: ${{ steps.g.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule'
+        with: { fetch-depth: 0 }
+      - name: 지난번 끝까지 통과한 새벽 검사의 커밋 (spec 이 통과하면 남김)
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v4
+        with: { path: .nightly, key: nightly-checked-none, restore-keys: nightly-checked- }
+      - id: g
+        env: { GH_TOKEN: '${{ github.token }}', EV: '${{ github.event_name }}' }
+        run: |
+          if [ "$EV" != schedule ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "mac=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          run=true; why="지난번 통과한 새벽 검사 기록 없음 → 돌림"
+          base=$(cat .nightly/sha 2>/dev/null || true)
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            changed=$(git diff --name-only "$base" HEAD -- ios tools .github version.json)
+            if [ -z "$changed" ]; then run=false; why="지난번 통과한 새벽 검사(${base:0:7}) 뒤로 앱·검사 코드 안 바뀜 → 건너뜀"
+            else why="지난번 통과한 새벽 검사(${base:0:7}) 뒤로 바뀐 파일 $(echo "$changed" | wc -l)개 → 돌림"; fi
+          fi
+          priv=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private 2>/dev/null || echo 모름)
+          mac=$run
+          if [ "$priv" = true ]; then mac=false; why="$why / 저장소가 비공개라 맥 검사는 건너뜀"; fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"; echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          { echo '### 새벽 검사 문'; echo "$why (비공개: $priv)"; [ -n "${changed:-}" ] && echo "$changed" | head -20 | sed 's/^/- /'; true; } | tee -a "$GITHUB_STEP_SUMMARY"
+
   static:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -29,6 +68,8 @@ jobs:
         run: python3 tools/check/scan.py 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; test ${PIPESTATUS[0]} -eq 0
 
   spec:
+    needs: gate
+    if: needs.gate.outputs.mac == 'true'
     runs-on: macos-15-intel      # 비전프로 SDK 가 필요 없어 인텔 맥으로 — 애플 칩 맥은 GitHub 자리 부족으로 15분 안에 못 잡혀 취소되는 일이 잦음 (12/22 세 번)
     # 인텔 맥에서 기본 300채 ≈ 15분. 매일 새벽은 600채 ≈ 30분 (12/24·25 새벽 1500채가 40분 제한을 넘겨 끊겼음)
     timeout-minutes: 70
@@ -55,13 +96,20 @@ jobs:
             grep -E "^\[|error:|failed|passed|Executed|Test Suite '.*' (passed|failed)" spec.log | grep -v "^Test Case '.*' passed" | tail -80 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: 새벽 검사 통과 표시 (다음 새벽에 바뀐 게 없으면 건너뛰도록)
+        if: success() && github.event_name == 'schedule'
+        run: mkdir -p .nightly && echo "$GITHUB_SHA" > .nightly/sha
+      - uses: actions/cache/save@v4
+        if: success() && github.event_name == 'schedule'
+        with: { path: .nightly, key: 'nightly-checked-${{ github.sha }}-${{ github.run_id }}' }
 
   # 경고 검사는 늘어난 경고를 알려 주지만 TestFlight 를 막지는 않음 (시뮬레이터 도구 내려받기 같은 바깥 사정으로 빌드가 멈추지 않게)
   # ios.yml 에서 부를 땐 돌지 않음 (0.5.88 첫 빌드 때 macos-26 자리가 없어 15분 기다리다 취소되며 빌드가 막혔음) — 매일 새벽·손으로 돌림
   warnings:
     # 0.5.93: ios.yml 을 손으로 돌리면(workflow_dispatch) 불려 온 이 검사도 event 가 push 가 아니라 돌았고, 맥 자리가 없어 취소되며
     # 빌드까지 건너뜀 (Actions 148). 불려 올 때의 github 정보는 부른 쪽 것이라 workflow 이름으로 이 검사를 직접 돌린 때만 고름
-    if: ${{ inputs.warnings || (github.event_name != 'push' && github.workflow == '자동 검사') }}
+    needs: gate
+    if: ${{ needs.gate.outputs.mac == 'true' && (inputs.warnings || (github.event_name != 'push' && github.workflow == '자동 검사')) }}
     runs-on: macos-26
     timeout-minutes: 50
     continue-on-error: true
