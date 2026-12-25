@@ -3,7 +3,7 @@
 #  - spec     : 앱 로직을 앱 파일 그대로 컴파일해 무작위 집·편집·그물로 검사                  ios/Spec
 #  - warnings : 앱 전체를 비전프로 시뮬레이터용으로 컴파일해 모든 경고(동시성 포함)를 모아 기준과 비교   tools/check/warnings.py
 #  - assets   : (손으로 돌릴 때만) 그림·소리 재료를 만들어 코드가 부르는 이름이 다 있는지        tools/check/res_check.py
-# ios.yml(TestFlight)은 static·spec 이 통과해야 빌드함 (경고 검사는 매일 새벽·손으로 돌림). 매일 새벽엔 새 무작위 seed 로 2배(600채) 돌려 새 경우를 찾음
+# ios.yml(TestFlight)은 static·spec 이 통과해야 빌드함 (경고 검사는 손으로 돌릴 때만). 매일 새벽엔 새 무작위 seed 로 2배(600채) 돌려 새 경우를 찾음
 name: 자동 검사
 on:
   workflow_call:
@@ -108,8 +108,10 @@ jobs:
   warnings:
     # 0.5.93: ios.yml 을 손으로 돌리면(workflow_dispatch) 불려 온 이 검사도 event 가 push 가 아니라 돌았고, 맥 자리가 없어 취소되며
     # 빌드까지 건너뜀 (Actions 148). 불려 올 때의 github 정보는 부른 쪽 것이라 workflow 이름으로 이 검사를 직접 돌린 때만 고름
+    # 12/26: 매일 새벽엔 돌리지 않음 — 애플 칩 맥 자리가 없어 시작도 못 하면 continue-on-error 로도 못 막고 실행 전체가 '실패'로 남아
+    # 실패 메일이 감 (12/23·24 새벽, 12/25 손으로 돌린 51863027325). 손으로 돌릴 때만 돎.
     needs: gate
-    if: ${{ needs.gate.outputs.mac == 'true' && (inputs.warnings || (github.event_name != 'push' && github.workflow == '자동 검사')) }}
+    if: ${{ needs.gate.outputs.mac == 'true' && (inputs.warnings || (github.event_name == 'workflow_dispatch' && github.workflow == '자동 검사')) }}
     runs-on: macos-26
     timeout-minutes: 50
     continue-on-error: true
